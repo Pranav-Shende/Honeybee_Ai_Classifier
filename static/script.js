@@ -9,15 +9,48 @@ const results = document.getElementById("results");
 
 let activeProfile = null;
 let userHives = [];
+let editingHiveId = null;
 let myAnalyses = [];
 let availableRegions = [];
 
-confidence.addEventListener("input", () => {
+// Cached datasets for Manager & Admin filtering
+let mgmtProfiles = [];
+let mgmtHives = [];
+let mgmtAnalyses = [];
+let adminLogsVisibleLimit = 5;
+
+// =====================================================================
+// LIGHT / DARK MODE THEME SWITCH
+// =====================================================================
+function applyTheme(theme) {
+    const resolved = theme === "light" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", resolved);
+    localStorage.setItem("honeybee_theme", resolved);
+
+    const icon = document.getElementById("themeToggleIcon");
+    const text = document.getElementById("themeToggleText");
+    if (icon && text) {
+        icon.textContent = resolved === "light" ? "☾" : "☀";
+        text.textContent = resolved === "light" ? "Dark" : "Light";
+    }
+}
+
+applyTheme(localStorage.getItem("honeybee_theme") || "dark");
+
+document.getElementById("themeToggleBtn")?.addEventListener("click", () => {
+    const current = document.documentElement.getAttribute("data-theme") || "dark";
+    applyTheme(current === "dark" ? "light" : "dark");
+});
+
+// =====================================================================
+// SLIDERS & MODEL STATUS
+// =====================================================================
+confidence?.addEventListener("input", () => {
     document.getElementById("confidenceValue").textContent =
         Number(confidence.value).toFixed(2);
 });
 
-linePosition.addEventListener("input", () => {
+linePosition?.addEventListener("input", () => {
     document.getElementById("lineValue").textContent = `${linePosition.value}%`;
 });
 
@@ -68,6 +101,89 @@ function fillCrossingTable(crossings) {
     }
 }
 
+// Helper: Render View (only for latest row) + Download (for all rows)
+function buildVideoActionCell(resultUrl, isLatest) {
+    const cell = document.createElement("td");
+    if (!resultUrl) {
+        cell.textContent = "Unavailable";
+        return cell;
+    }
+
+    if (isLatest) {
+        const viewLink = document.createElement("a");
+        viewLink.className = "history-view-pill";
+        viewLink.href = resultUrl;
+        viewLink.target = "_blank";
+        viewLink.rel = "noopener noreferrer";
+        viewLink.textContent = "View ↗";
+        cell.appendChild(viewLink);
+    }
+
+    const dlLink = document.createElement("a");
+    dlLink.className = "history-download";
+    dlLink.href = resultUrl;
+    dlLink.download = "";
+    dlLink.textContent = "Download";
+    cell.appendChild(dlLink);
+
+    return cell;
+}
+
+// Reusable Stacked Normal vs Pollen Bar Chart Renderer
+function renderStackedComparisonList(containerId, items, emptyText) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
+    container.replaceChildren();
+
+    if (!items.length) {
+        const empty = document.createElement("p");
+        empty.className = "empty-analytics";
+        empty.textContent = emptyText;
+        container.appendChild(empty);
+        return;
+    }
+
+    const maxTotal = Math.max(1, ...items.map(i => i.normal + i.pollen));
+
+    for (const item of items) {
+        const total = item.normal + item.pollen;
+        const wrap = document.createElement("div");
+        wrap.className = "comparison-item";
+
+        const heading = document.createElement("div");
+        heading.className = "comparison-heading";
+        const name = document.createElement("span");
+        name.className = "comparison-name";
+        name.textContent = item.label;
+        name.title = item.label;
+
+        const value = document.createElement("strong");
+        value.textContent = `${total.toLocaleString()} tracks`;
+        heading.append(name, value);
+
+        const track = document.createElement("div");
+        track.className = "comparison-track";
+
+        const normalBar = document.createElement("div");
+        normalBar.className = "comparison-normal";
+        normalBar.style.width = `${(item.normal / maxTotal) * 100}%`;
+
+        const pollenBar = document.createElement("div");
+        pollenBar.className = "comparison-pollen";
+        pollenBar.style.width = `${(item.pollen / maxTotal) * 100}%`;
+
+        track.append(normalBar, pollenBar);
+
+        const legend = document.createElement("div");
+        legend.className = "comparison-legend";
+        const pollenRatio = total > 0 ? Math.round((item.pollen / total) * 100) : 0;
+        legend.textContent = `Normal: ${item.normal.toLocaleString()}  ·  Pollen: ${item.pollen.toLocaleString()} (${pollenRatio}% pollen)`;
+
+        wrap.append(heading, track, legend);
+        container.appendChild(wrap);
+    }
+}
+
 // =====================================================================
 // ROLE UI INITIALIZATION
 // =====================================================================
@@ -77,7 +193,6 @@ function applyRoleUI(profile) {
     const region = profile.region || "Vidarbha";
     const name = profile.full_name || profile.email?.split("@")[0] || "Beekeeper";
 
-    // Header & Welcome Personalization
     document.getElementById("topbarUserName").textContent = name;
     document.getElementById("welcomeName").textContent = `, ${name}`;
     document.getElementById("userRegionDisplay").textContent = region;
@@ -89,45 +204,68 @@ function applyRoleUI(profile) {
     badge.className = `role-badge role-${role}`;
     badge.textContent = `${role.toUpperCase()} · ${region}`;
 
-    // Show/Hide Role Panels & Advanced Telemetry
+    const userNavGroup = document.getElementById("userNavGroup");
+    const userSummaryGrid = document.getElementById("userSummaryGrid");
+    const userWorkspaceWrapper = document.getElementById("userWorkspaceWrapper");
+    const newAnalysisTopBtn = document.getElementById("newAnalysisTopBtn");
+    const welcomeSubtitle = document.getElementById("welcomeSubtitle");
+
     const mgmtGroup = document.getElementById("managementNavGroup");
     const navMgr = document.getElementById("navManagerLink");
     const navAdm = document.getElementById("navAdminLink");
     const mgrPanel = document.getElementById("manager-panel");
     const admPanel = document.getElementById("admin-panel");
-    const advancedCharts = document.querySelectorAll(".advanced-telemetry");
 
-    if (role === "manager" || role === "admin") {
+    if (role === "user") {
+        userNavGroup.hidden = false;
+        userSummaryGrid.hidden = false;
+        userWorkspaceWrapper.hidden = false;
+        newAnalysisTopBtn.hidden = false;
+        mgmtGroup.hidden = true;
+    } else {
+        userNavGroup.hidden = true;
+        userSummaryGrid.hidden = true;
+        userWorkspaceWrapper.hidden = true;
+        newAnalysisTopBtn.hidden = true;
+
         mgmtGroup.hidden = false;
         navMgr.hidden = false;
         mgrPanel.hidden = false;
-        document.getElementById("managerRegionTitle").textContent =
-            role === "admin" ? "All Regions (Global View)" : region;
-        advancedCharts.forEach(el => { el.hidden = false; });
-    }
 
-    if (role === "admin") {
-        navAdm.hidden = false;
-        admPanel.hidden = false;
+        if (role === "manager") {
+            welcomeSubtitle.textContent = `Regional oversight for ${region} beekeepers and their hives.`;
+            document.getElementById("managerRegionTitle").textContent = region;
+            navMgr.classList.add("active");
+        } else if (role === "admin") {
+            welcomeSubtitle.textContent = "Global administration across all regions, managers, beekeepers, and hives.";
+            document.getElementById("managerRegionTitle").textContent = "All Regions (Overview)";
+            navAdm.hidden = false;
+            admPanel.hidden = false;
+            navAdm.classList.add("active");
+        }
     }
 }
 
 // =====================================================================
-// HIVE MANAGEMENT (ADD / REMOVE / SELECT HIVES)
+// USER HIVE MANAGEMENT (ADD / EDIT / REMOVE HIVES — COMPULSORY SELECTION)
 // =====================================================================
-function renderHives() {
+function renderHives(autoSelectNewest = false) {
     const grid = document.getElementById("hivesGrid");
     const select = document.getElementById("selectedHive");
+    if (!grid || !select) return;
+
     document.getElementById("totalHivesCount").textContent = userHives.length;
 
-    // Update dropdown in video form
     const currentSelected = select.value;
     select.replaceChildren();
+
     const defaultOpt = document.createElement("option");
     defaultOpt.value = "";
+    defaultOpt.disabled = true;
+    defaultOpt.selected = true;
     defaultOpt.textContent = userHives.length
-        ? "-- Select a Hive (Optional) --"
-        : "-- No hives created yet (add one above) --";
+        ? "-- Select a Hive (Required) --"
+        : "-- Create a Hive above before uploading --";
     select.appendChild(defaultOpt);
 
     for (const hive of userHives) {
@@ -136,57 +274,118 @@ function renderHives() {
         opt.textContent = hive.name;
         select.appendChild(opt);
     }
-    if (currentSelected) select.value = currentSelected;
 
-    // Render hive cards
+    if (autoSelectNewest && userHives.length) {
+        select.value = userHives[0].id;
+    } else if (currentSelected && userHives.some(h => h.id === currentSelected)) {
+        select.value = currentSelected;
+    } else if (userHives.length === 1) {
+        select.value = userHives[0].id;
+    }
+
     grid.replaceChildren();
     if (!userHives.length) {
         const empty = document.createElement("p");
         empty.className = "empty-analytics";
-        empty.textContent = "No hives added yet. Create your first hive above to group your video analyses.";
+        empty.textContent = "No hives added yet. Create your first hive above—selecting a hive is required before analyzing a video.";
         grid.appendChild(empty);
         return;
     }
 
     for (const hive of userHives) {
         const runCount = myAnalyses.filter(a => a.hive_id === hive.id).length;
-
         const card = document.createElement("div");
         card.className = "hive-card";
 
-        const top = document.createElement("div");
-        top.className = "hive-card-top";
-        const title = document.createElement("h4");
-        title.textContent = hive.name;
+        if (editingHiveId === hive.id) {
+            const editTitle = document.createElement("h4");
+            editTitle.textContent = "Edit Hive";
+            editTitle.style.marginBottom = "10px";
 
-        const delBtn = document.createElement("button");
-        delBtn.type = "button";
-        delBtn.className = "delete-hive-btn";
-        delBtn.textContent = "Remove";
-        delBtn.addEventListener("click", () => deleteHive(hive.id, hive.name));
+            const nameEditInput = document.createElement("input");
+            nameEditInput.type = "text";
+            nameEditInput.className = "edit-hive-input";
+            nameEditInput.value = hive.name;
+            nameEditInput.placeholder = "Hive name";
 
-        top.append(title, delBtn);
+            const noteEditInput = document.createElement("input");
+            noteEditInput.type = "text";
+            noteEditInput.className = "edit-hive-input";
+            noteEditInput.value = hive.location_note || "";
+            noteEditInput.placeholder = "Optional location or colony note";
 
-        const note = document.createElement("p");
-        note.textContent = hive.location_note || "No location note added.";
+            const btnRow = document.createElement("div");
+            btnRow.style.display = "flex";
+            btnRow.style.gap = "8px";
+            btnRow.style.marginTop = "4px";
 
-        const meta = document.createElement("div");
-        meta.className = "hive-card-meta";
-        const runsSpan = document.createElement("span");
-        runsSpan.textContent = `${runCount} ${runCount === 1 ? "analysis" : "analyses"}`;
-        const dateSpan = document.createElement("span");
-        dateSpan.style.color = "#879890";
-        dateSpan.style.fontWeight = "400";
-        dateSpan.textContent = new Date(hive.created_at).toLocaleDateString([], { month: "short", day: "numeric" });
-        meta.append(runsSpan, dateSpan);
+            const saveBtn = document.createElement("button");
+            saveBtn.type = "button";
+            saveBtn.className = "save-role-btn";
+            saveBtn.textContent = "Save";
+            saveBtn.addEventListener("click", () => updateHive(hive.id, nameEditInput.value, noteEditInput.value));
 
-        card.append(top, note, meta);
+            const cancelBtn = document.createElement("button");
+            cancelBtn.type = "button";
+            cancelBtn.className = "secondary-button";
+            cancelBtn.style.padding = "5px 10px";
+            cancelBtn.textContent = "Cancel";
+            cancelBtn.addEventListener("click", () => {
+                editingHiveId = null;
+                renderHives();
+            });
+
+            btnRow.append(saveBtn, cancelBtn);
+            card.append(editTitle, nameEditInput, noteEditInput, btnRow);
+        } else {
+            const top = document.createElement("div");
+            top.className = "hive-card-top";
+            const title = document.createElement("h4");
+            title.textContent = hive.name;
+
+            const actions = document.createElement("div");
+            actions.className = "hive-card-actions";
+
+            const editBtn = document.createElement("button");
+            editBtn.type = "button";
+            editBtn.className = "edit-hive-btn";
+            editBtn.textContent = "Edit";
+            editBtn.addEventListener("click", () => {
+                editingHiveId = hive.id;
+                renderHives();
+            });
+
+            const delBtn = document.createElement("button");
+            delBtn.type = "button";
+            delBtn.className = "delete-hive-btn";
+            delBtn.textContent = "Remove";
+            delBtn.addEventListener("click", () => deleteHive(hive.id, hive.name));
+
+            actions.append(editBtn, delBtn);
+            top.append(title, actions);
+
+            const note = document.createElement("p");
+            note.textContent = hive.location_note || "No location note added.";
+
+            const meta = document.createElement("div");
+            meta.className = "hive-card-meta";
+            const runsSpan = document.createElement("span");
+            runsSpan.textContent = `${runCount} ${runCount === 1 ? "analysis" : "analyses"}`;
+            const dateSpan = document.createElement("span");
+            dateSpan.style.color = "var(--muted)";
+            dateSpan.style.fontWeight = "400";
+            dateSpan.textContent = new Date(hive.created_at).toLocaleDateString([], { month: "short", day: "numeric" });
+            meta.append(runsSpan, dateSpan);
+
+            card.append(top, note, meta);
+        }
+
         grid.appendChild(card);
     }
 }
 
-async function loadHives() {
-    if (!activeProfile) return;
+async function loadHives(autoSelectNewest = false) {
+    if (!activeProfile || activeProfile.role !== "user") return;
     try {
         const { data, error } = await window.supabaseClient
             .from("hives")
@@ -196,7 +395,7 @@ async function loadHives() {
 
         if (error) throw error;
         userHives = data || [];
-        renderHives();
+        renderHives(autoSelectNewest);
     } catch (err) {
         console.error("Failed to load hives:", err);
         document.getElementById("hiveMessage").textContent = "Could not load hives.";
@@ -205,7 +404,7 @@ async function loadHives() {
 
 document.getElementById("addHiveForm")?.addEventListener("submit", async (e) => {
     e.preventDefault();
-    if (!activeProfile) return;
+    if (!activeProfile || activeProfile.role !== "user") return;
     const nameInput = document.getElementById("hiveNameInput");
     const noteInput = document.getElementById("hiveNoteInput");
     const hiveMsg = document.getElementById("hiveMessage");
@@ -223,13 +422,40 @@ document.getElementById("addHiveForm")?.addEventListener("submit", async (e) => 
         if (error) throw error;
         nameInput.value = "";
         noteInput.value = "";
-        hiveMsg.textContent = `Hive "${name}" added.`;
-        await loadHives();
+        hiveMsg.textContent = `Hive "${name}" added and selected for upload.`;
+        await loadHives(true);
     } catch (err) {
         console.error("Add hive error:", err);
         hiveMsg.textContent = `Could not add hive: ${err.message}`;
     }
 });
+
+async function updateHive(hiveId, newName, newNote) {
+    const trimmedName = newName.trim();
+    const trimmedNote = newNote.trim();
+    const hiveMsg = document.getElementById("hiveMessage");
+    if (!trimmedName) {
+        hiveMsg.textContent = "Hive name cannot be empty.";
+        return;
+    }
+
+    hiveMsg.textContent = "Saving hive changes...";
+    try {
+        const { error } = await window.supabaseClient
+            .from("hives")
+            .update({ name: trimmedName, location_note: trimmedNote || null })
+            .eq("id", hiveId);
+
+        if (error) throw error;
+        editingHiveId = null;
+        hiveMsg.textContent = `Updated "${trimmedName}".`;
+        await loadHives();
+        renderHistory(myAnalyses);
+    } catch (err) {
+        console.error("Update hive error:", err);
+        hiveMsg.textContent = `Could not update hive: ${err.message}`;
+    }
+}
 
 async function deleteHive(hiveId, hiveName) {
     if (!confirm(`Remove "${hiveName}" from your workspace? Existing video analyses will remain in your history.`)) {
@@ -253,16 +479,17 @@ async function deleteHive(hiveId, hiveName) {
 }
 
 // =====================================================================
-// SAVE & RENDER USER ANALYTICS
+// USER PERSONAL ANALYTICS & HISTORY
 // =====================================================================
 async function saveAnalysis(data, fileName, hiveId, session) {
     const client = window.supabaseClient;
     const userId = session?.user?.id;
     if (!client || !userId) throw new Error("Your session is unavailable. Please sign in again.");
+    if (!hiveId) throw new Error("A valid hive selection is required.");
 
     const record = {
         user_id: userId,
-        hive_id: hiveId || null,
+        hive_id: hiveId,
         video_name: fileName,
         processed_frames: Number(data.processed_frames || 0),
         source_frames: Number(data.source_frames || 0),
@@ -280,8 +507,9 @@ async function saveAnalysis(data, fileName, hiveId, session) {
     if (error) throw error;
 }
 
-function renderDistribution(records) {
-    const container = document.getElementById("classDistribution");
+function renderDistributionInto(containerId, records, emptyText = "No tracked bees recorded yet.") {
+    const container = document.getElementById(containerId);
+    if (!container) return;
     container.replaceChildren();
     const totals = { "Normal bees": 0, "Pollen bees": 0 };
     for (const record of records) {
@@ -294,7 +522,7 @@ function renderDistribution(records) {
     if (!total) {
         const empty = document.createElement("p");
         empty.className = "empty-analytics";
-        empty.textContent = "No tracked bees recorded yet.";
+        empty.textContent = emptyText;
         container.appendChild(empty);
         return;
     }
@@ -322,6 +550,7 @@ function renderDistribution(records) {
 
 function renderActivity(records) {
     const container = document.getElementById("activityChart");
+    if (!container) return;
     container.replaceChildren();
     const recent = [...records].slice(0, 7).reverse();
     if (!recent.length) {
@@ -350,91 +579,6 @@ function renderActivity(records) {
     }
 }
 
-function renderVideoComparison(records) {
-    const container = document.getElementById("videoComparisonChart");
-    if (!container) return;
-    container.replaceChildren();
-    const recent = [...records].slice(0, 6).reverse();
-    if (!recent.length) {
-        const empty = document.createElement("p");
-        empty.className = "empty-analytics";
-        empty.textContent = "Saved video comparisons will appear here.";
-        container.appendChild(empty);
-        return;
-    }
-
-    const max = Math.max(1, ...recent.map(record => {
-        const classes = record.unique_tracks_by_class || {};
-        return numberValue(classes["Normal bees"]) + numberValue(classes["Pollen bees"]);
-    }));
-
-    for (const record of recent) {
-        const classes = record.unique_tracks_by_class || {};
-        const normal = numberValue(classes["Normal bees"]);
-        const pollen = numberValue(classes["Pollen bees"]);
-        const total = normal + pollen;
-        const item = document.createElement("div");
-        item.className = "comparison-item";
-        const heading = document.createElement("div");
-        heading.className = "comparison-heading";
-        const name = document.createElement("span");
-        name.className = "comparison-name";
-        name.textContent = record.video_name || "Untitled video";
-        const value = document.createElement("strong");
-        value.textContent = `${total.toLocaleString()} tracks`;
-        heading.append(name, value);
-        const track = document.createElement("div");
-        track.className = "comparison-track";
-        const normalBar = document.createElement("div");
-        normalBar.className = "comparison-normal";
-        normalBar.style.width = `${normal / max * 100}%`;
-        const pollenBar = document.createElement("div");
-        pollenBar.className = "comparison-pollen";
-        pollenBar.style.width = `${pollen / max * 100}%`;
-        track.append(normalBar, pollenBar);
-        const legend = document.createElement("div");
-        legend.className = "comparison-legend";
-        legend.textContent = `Normal ${normal.toLocaleString()}  ·  Pollen ${pollen.toLocaleString()}`;
-        item.append(heading, track, legend);
-        container.appendChild(item);
-    }
-}
-
-function renderPerformance(records) {
-    const container = document.getElementById("performanceChart");
-    if (!container) return;
-    container.replaceChildren();
-    const recent = records.slice(0, 6);
-    if (!recent.length) {
-        const empty = document.createElement("p");
-        empty.className = "empty-analytics";
-        empty.textContent = "Processing metrics will appear here.";
-        container.appendChild(empty);
-        return;
-    }
-
-    const averageSeconds = recent.reduce((sum, r) => sum + numberValue(r.processing_seconds), 0) / recent.length;
-    const averageFps = recent.reduce((sum, r) => sum + numberValue(r.processing_fps), 0) / recent.length;
-    const averageFrames = recent.reduce((sum, r) => sum + numberValue(r.processed_frames), 0) / recent.length;
-    const summary = document.createElement("div");
-    summary.className = "performance-summary";
-    for (const [label, value] of [
-        ["Avg. time", `${averageSeconds.toFixed(1)} s`],
-        ["Avg. speed", `${averageFps.toFixed(1)} FPS`],
-        ["Avg. frames", Math.round(averageFrames).toLocaleString()]
-    ]) {
-        const metric = document.createElement("div");
-        metric.className = "performance-metric";
-        const metricLabel = document.createElement("span");
-        metricLabel.textContent = label;
-        const metricValue = document.createElement("strong");
-        metricValue.textContent = value;
-        metric.append(metricLabel, metricValue);
-        summary.appendChild(metric);
-    }
-    container.appendChild(summary);
-}
-
 function getHiveNameById(hiveId) {
     if (!hiveId) return "Unassigned";
     const found = userHives.find(h => h.id === hiveId);
@@ -443,7 +587,10 @@ function getHiveNameById(hiveId) {
 
 function renderHistory(records) {
     const tbody = document.getElementById("historyRows");
-    const search = (document.getElementById("historySearch").value || "").trim().toLowerCase();
+    if (!tbody) return;
+    const search = (document.getElementById("historySearch")?.value || "").trim().toLowerCase();
+    const latestRecordId = records.length ? records[0].id : null;
+
     const filtered = records.filter(record => {
         const vName = String(record.video_name || "").toLowerCase();
         const hName = getHiveNameById(record.hive_id).toLowerCase();
@@ -481,18 +628,8 @@ function renderHistory(records) {
         const pollen = numberValue(record.unique_tracks_by_class?.["Pollen bees"]);
         addCell(row, `${normal} N / ${pollen} P`);
 
-        const resultCell = document.createElement("td");
-        if (record.result_url) {
-            const link = document.createElement("a");
-            link.className = "history-download";
-            link.href = record.result_url;
-            link.download = "";
-            link.textContent = "Download";
-            resultCell.appendChild(link);
-        } else {
-            resultCell.textContent = "Unavailable";
-        }
-        row.appendChild(resultCell);
+        const isLatest = record.id === latestRecordId;
+        row.appendChild(buildVideoActionCell(record.result_url, isLatest));
         tbody.appendChild(row);
     }
 }
@@ -509,16 +646,37 @@ function renderPersonalAnalytics(records) {
     document.getElementById("analyticsNormal").textContent = normal.toLocaleString();
     document.getElementById("analyticsPollen").textContent = pollen.toLocaleString();
 
-    renderDistribution(records);
+    renderDistributionInto("classDistribution", records);
     renderActivity(records);
-    renderVideoComparison(records);
-    renderPerformance(records);
     renderHives();
     renderHistory(records);
 }
 
+async function loadAnalytics() {
+    if (!activeProfile || activeProfile.role !== "user") return;
+    const status = document.getElementById("analyticsMessage");
+    status.textContent = "Loading your saved analytics...";
+    try {
+        const { data, error } = await window.supabaseClient
+            .from("video_analyses")
+            .select("id, hive_id, created_at, video_name, processed_frames, source_frames, processing_seconds, processing_fps, unique_tracks_seen, detection_totals, unique_tracks_by_class, crossings, result_url, note")
+            .eq("user_id", activeProfile.id)
+            .order("created_at", { ascending: false })
+            .limit(100);
+
+        if (error) throw error;
+        renderPersonalAnalytics(data || []);
+        status.textContent = data?.length
+            ? `Showing ${data.length} most recent saved analyses.`
+            : "No saved analyses yet. Your next completed video will appear here.";
+    } catch (error) {
+        console.error("Analytics load failed:", error);
+        status.textContent = `Could not load analytics: ${error.message || "Unknown error"}`;
+    }
+}
+
 // =====================================================================
-// DYNAMIC REGIONS & LEVEL 2/3 MANAGEMENT DATA LOADERS
+// REGIONS & ADMIN "ADD MANAGER" TOOLS
 // =====================================================================
 async function loadRegionsList() {
     try {
@@ -549,7 +707,7 @@ function renderRegionBadges() {
 
 document.getElementById("addRegionForm")?.addEventListener("submit", async (e) => {
     e.preventDefault();
-    if (!activeProfile) return;
+    if (!activeProfile || activeProfile.role !== "admin") return;
     const input = document.getElementById("newRegionInput");
     const statusEl = document.getElementById("regionStatusMessage");
     const regionName = input.value.trim();
@@ -573,6 +731,36 @@ document.getElementById("addRegionForm")?.addEventListener("submit", async (e) =
     }
 });
 
+document.getElementById("promoteManagerForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!activeProfile || activeProfile.role !== "admin") return;
+    const userSelect = document.getElementById("promoteUserSelect");
+    const regionSelect = document.getElementById("promoteRegionSelect");
+    const msgEl = document.getElementById("promoteManagerMsg");
+
+    const targetUserId = userSelect.value;
+    const targetRegion = regionSelect.value;
+    if (!targetUserId || !targetRegion) return;
+
+    msgEl.textContent = "Assigning Manager role...";
+    try {
+        const { error } = await window.supabaseClient
+            .from("profiles")
+            .update({ role: "manager", region: targetRegion })
+            .eq("id", targetUserId);
+
+        if (error) throw error;
+        msgEl.textContent = `Successfully assigned as Manager for ${targetRegion}.`;
+        await loadManagementData();
+    } catch (err) {
+        console.error("Promote manager error:", err);
+        msgEl.textContent = `Failed to assign manager: ${err.message}`;
+    }
+});
+
+// =====================================================================
+// LEVEL 2 & 3: MANAGER & ADMIN DATA + CHARTS + USER/HIVE FILTERING
+// =====================================================================
 async function loadManagementData() {
     if (!activeProfile) return;
     const role = (activeProfile.role || "user").toLowerCase();
@@ -580,11 +768,10 @@ async function loadManagementData() {
 
     const client = window.supabaseClient;
     try {
-        await loadRegionsList();
+        if (role === "admin") {
+            await loadRegionsList();
+        }
 
-        // RLS automatically scopes these queries:
-        // - Managers receive only rows in their assigned region
-        // - Admins receive all rows globally
         const [profilesRes, hivesRes, analysesRes] = await Promise.all([
             client.from("profiles").select("id, email, full_name, role, region, created_at").order("created_at", { ascending: false }),
             client.from("hives").select("id, user_id, name, location_note, created_at"),
@@ -595,29 +782,182 @@ async function loadManagementData() {
         if (hivesRes.error) throw hivesRes.error;
         if (analysesRes.error) throw analysesRes.error;
 
-        const allProfiles = profilesRes.data || [];
-        const allHives = hivesRes.data || [];
-        const allAnalyses = analysesRes.data || [];
+        mgmtProfiles = profilesRes.data || [];
+        mgmtHives = hivesRes.data || [];
+        mgmtAnalyses = analysesRes.data || [];
 
-        renderManagerHub(allProfiles, allHives, allAnalyses);
+        populateFilterDropdowns();
+        renderManagerHub();
 
         if (role === "admin") {
-            renderAdminConsole(allProfiles, allHives, allAnalyses);
+            renderAdminConsole();
         }
     } catch (err) {
         console.error("Failed to load management data:", err);
     }
 }
 
-function renderManagerHub(profiles, hives, analyses) {
-    const beekeepers = profiles.filter(p => p.role === "user");
+function populateFilterDropdowns() {
+    const beekeepers = mgmtProfiles.filter(p => p.role === "user");
+    const beekeeperMap = Object.fromEntries(beekeepers.map(b => [b.id, b]));
+    const userHivesOnly = mgmtHives.filter(h => beekeeperMap[h.user_id]);
+
+    const mgrUserSel = document.getElementById("mgrUserFilter");
+    const mgrHiveSel = document.getElementById("mgrHiveFilter");
+    if (mgrUserSel && mgrHiveSel) {
+        const prevUser = mgrUserSel.value;
+        mgrUserSel.replaceChildren();
+        const allU = document.createElement("option");
+        allU.value = "";
+        allU.textContent = "All Regional Beekeepers";
+        mgrUserSel.appendChild(allU);
+
+        for (const u of beekeepers) {
+            const opt = document.createElement("option");
+            opt.value = u.id;
+            opt.textContent = `${u.full_name || u.email} (${u.email})`;
+            mgrUserSel.appendChild(opt);
+        }
+        mgrUserSel.value = prevUser;
+        updateHiveDropdownForUser(mgrHiveSel, userHivesOnly, beekeeperMap, mgrUserSel.value, "All Hives");
+    }
+
+    const admUserSel = document.getElementById("admUserFilter");
+    const admHiveSel = document.getElementById("admHiveFilter");
+    if (admUserSel && admHiveSel) {
+        const prevAdmUser = admUserSel.value;
+        admUserSel.replaceChildren();
+        const allAdmU = document.createElement("option");
+        allAdmU.value = "";
+        allAdmU.textContent = "All Users (Global)";
+        admUserSel.appendChild(allAdmU);
+
+        for (const u of beekeepers) {
+            const opt = document.createElement("option");
+            opt.value = u.id;
+            opt.textContent = `${u.full_name || u.email} — ${u.region}`;
+            admUserSel.appendChild(opt);
+        }
+        admUserSel.value = prevAdmUser;
+        updateHiveDropdownForUser(admHiveSel, userHivesOnly, beekeeperMap, admUserSel.value, "All User Hives");
+    }
+}
+
+function updateHiveDropdownForUser(hiveSelectEl, allUserHives, beekeeperMap, selectedUserId, defaultLabel) {
+    const prevHive = hiveSelectEl.value;
+    hiveSelectEl.replaceChildren();
+
+    const defaultOpt = document.createElement("option");
+    defaultOpt.value = "";
+    defaultOpt.textContent = defaultLabel;
+    hiveSelectEl.appendChild(defaultOpt);
+
+    const visibleHives = selectedUserId
+        ? allUserHives.filter(h => h.user_id === selectedUserId)
+        : allUserHives;
+
+    for (const h of visibleHives) {
+        const owner = beekeeperMap[h.user_id];
+        const opt = document.createElement("option");
+        opt.value = h.id;
+        opt.textContent = selectedUserId
+            ? h.name
+            : `${h.name} (${owner?.full_name || owner?.email || "User"})`;
+        hiveSelectEl.appendChild(opt);
+    }
+
+    if (visibleHives.some(h => h.id === prevHive)) {
+        hiveSelectEl.value = prevHive;
+    } else {
+        hiveSelectEl.value = "";
+    }
+}
+
+document.getElementById("mgrUserFilter")?.addEventListener("change", () => {
+    const beekeepers = mgmtProfiles.filter(p => p.role === "user");
+    const beekeeperMap = Object.fromEntries(beekeepers.map(b => [b.id, b]));
+    const userHivesOnly = mgmtHives.filter(h => beekeeperMap[h.user_id]);
+    updateHiveDropdownForUser(
+        document.getElementById("mgrHiveFilter"),
+        userHivesOnly,
+        beekeeperMap,
+        document.getElementById("mgrUserFilter").value,
+        "All Hives"
+    );
+    renderManagerHub();
+});
+document.getElementById("mgrHiveFilter")?.addEventListener("change", renderManagerHub);
+document.getElementById("mgrResetFiltersBtn")?.addEventListener("click", () => {
+    document.getElementById("mgrUserFilter").value = "";
+    populateFilterDropdowns();
+    renderManagerHub();
+});
+
+document.getElementById("admUserFilter")?.addEventListener("change", () => {
+    const beekeepers = mgmtProfiles.filter(p => p.role === "user");
+    const beekeeperMap = Object.fromEntries(beekeepers.map(b => [b.id, b]));
+    const userHivesOnly = mgmtHives.filter(h => beekeeperMap[h.user_id]);
+    updateHiveDropdownForUser(
+        document.getElementById("admHiveFilter"),
+        userHivesOnly,
+        beekeeperMap,
+        document.getElementById("admUserFilter").value,
+        "All User Hives"
+    );
+    renderAdminConsole();
+});
+document.getElementById("admHiveFilter")?.addEventListener("change", renderAdminConsole);
+document.getElementById("admResetFiltersBtn")?.addEventListener("click", () => {
+    document.getElementById("admUserFilter").value = "";
+    populateFilterDropdowns();
+    renderAdminConsole();
+});
+document.getElementById("admUserFilter")?.addEventListener("change", () => {
+    adminLogsVisibleLimit = 5;
+});
+document.getElementById("admHiveFilter")?.addEventListener("change", () => {
+    adminLogsVisibleLimit = 5;
+});
+document.getElementById("admResetFiltersBtn")?.addEventListener("click", () => {
+    adminLogsVisibleLimit = 5;
+    const searchEl = document.getElementById("adminLogsSearch");
+    if (searchEl) searchEl.value = "";
+});
+document.getElementById("refreshAdminBtn")?.addEventListener("click", () => {
+    adminLogsVisibleLimit = 5;
+});
+document.getElementById("adminLogsSearch")?.addEventListener("input", () => {
+    adminLogsVisibleLimit = 5;
+    renderAdminConsole();
+});
+document.getElementById("adminLoadMoreLogsBtn")?.addEventListener("click", () => {
+    adminLogsVisibleLimit += 10;
+    renderAdminConsole();
+});
+
+function renderManagerHub() {
+    const selectedUserId = document.getElementById("mgrUserFilter")?.value || "";
+    const selectedHiveId = document.getElementById("mgrHiveFilter")?.value || "";
+
+    let beekeepers = mgmtProfiles.filter(p => p.role === "user");
+    if (selectedUserId) {
+        beekeepers = beekeepers.filter(p => p.id === selectedUserId);
+    }
+
     const beekeeperIds = new Set(beekeepers.map(b => b.id));
-    const regionalHives = hives.filter(h => beekeeperIds.has(h.user_id));
-    const regionalAnalyses = analyses.filter(a => beekeeperIds.has(a.user_id));
+    let filteredHives = mgmtHives.filter(h => beekeeperIds.has(h.user_id));
+    if (selectedHiveId) {
+        filteredHives = filteredHives.filter(h => h.id === selectedHiveId);
+    }
+
+    let filteredAnalyses = mgmtAnalyses.filter(a => beekeeperIds.has(a.user_id));
+    if (selectedHiveId) {
+        filteredAnalyses = filteredAnalyses.filter(a => a.hive_id === selectedHiveId);
+    }
 
     let totalNormal = 0;
     let totalPollen = 0;
-    for (const a of regionalAnalyses) {
+    for (const a of filteredAnalyses) {
         totalNormal += numberValue(a.unique_tracks_by_class?.["Normal bees"]);
         totalPollen += numberValue(a.unique_tracks_by_class?.["Pollen bees"]);
     }
@@ -625,108 +965,276 @@ function renderManagerHub(profiles, hives, analyses) {
     const pollenPct = totalBees > 0 ? Math.round((totalPollen / totalBees) * 100) : 0;
 
     document.getElementById("mgrTotalUsers").textContent = beekeepers.length.toLocaleString();
-    document.getElementById("mgrTotalHives").textContent = regionalHives.length.toLocaleString();
-    document.getElementById("mgrTotalRuns").textContent = regionalAnalyses.length.toLocaleString();
+    document.getElementById("mgrTotalHives").textContent = filteredHives.length.toLocaleString();
+    document.getElementById("mgrTotalRuns").textContent = filteredAnalyses.length.toLocaleString();
     document.getElementById("mgrPollenRatio").textContent = `${pollenPct}%`;
 
+    // Manager Charts
+    renderDistributionInto("mgrClassDistribution", filteredAnalyses, "No regional bee tracks under current filter.");
+
+    const beekeeperChartItems = beekeepers.map(user => {
+        const uRuns = filteredAnalyses.filter(a => a.user_id === user.id);
+        return {
+            label: user.full_name || user.email,
+            normal: uRuns.reduce((s, a) => s + numberValue(a.unique_tracks_by_class?.["Normal bees"]), 0),
+            pollen: uRuns.reduce((s, a) => s + numberValue(a.unique_tracks_by_class?.["Pollen bees"]), 0)
+        };
+    }).filter(item => (item.normal + item.pollen) > 0)
+      .sort((a, b) => (b.normal + b.pollen) - (a.normal + a.pollen))
+      .slice(0, 6);
+
+    renderStackedComparisonList(
+        "mgrBeekeeperChart",
+        beekeeperChartItems,
+        "No regional beekeeper activity recorded yet."
+    );
+
+    // 1. Beekeepers Table
     const tbody = document.getElementById("managerUsersRows");
     tbody.replaceChildren();
 
     if (!beekeepers.length) {
         const row = document.createElement("tr");
         const cell = document.createElement("td");
-        cell.colSpan = 7;
+        cell.colSpan = 6;
         cell.className = "empty-analytics";
-        cell.textContent = "No registered beekeepers found in this region yet.";
+        cell.textContent = "No beekeepers match the selected filter.";
         row.appendChild(cell);
         tbody.appendChild(row);
+    } else {
+        for (const user of beekeepers) {
+            const uHives = filteredHives.filter(h => h.user_id === user.id);
+            const uRuns = filteredAnalyses.filter(a => a.user_id === user.id);
+            const uNormal = uRuns.reduce((s, a) => s + numberValue(a.unique_tracks_by_class?.["Normal bees"]), 0);
+            const uPollen = uRuns.reduce((s, a) => s + numberValue(a.unique_tracks_by_class?.["Pollen bees"]), 0);
+            const lastRun = uRuns.length ? formatDate(uRuns[0].created_at) : "Never";
+
+            const row = document.createElement("tr");
+            addCell(row, user.full_name || "—");
+            addCell(row, user.email);
+            addCell(row, `${uHives.length} (${uHives.map(h => h.name).join(", ") || "None"})`);
+            addCell(row, uRuns.length.toLocaleString());
+            addCell(row, `${uNormal} N / ${uPollen} P`);
+            addCell(row, lastRun);
+            tbody.appendChild(row);
+        }
+    }
+
+    // 2. Regional Video Analyses Table
+    const runsBody = document.getElementById("managerAnalysesRows");
+    runsBody.replaceChildren();
+    if (!filteredAnalyses.length) {
+        const row = document.createElement("tr");
+        const cell = document.createElement("td");
+        cell.colSpan = 6;
+        cell.className = "empty-analytics";
+        cell.textContent = "No video analyses match the selected filter.";
+        row.appendChild(cell);
+        runsBody.appendChild(row);
         return;
     }
 
-    for (const user of beekeepers) {
-        const uHives = regionalHives.filter(h => h.user_id === user.id);
-        const uRuns = regionalAnalyses.filter(a => a.user_id === user.id);
-        const uNormal = uRuns.reduce((s, a) => s + numberValue(a.unique_tracks_by_class?.["Normal bees"]), 0);
-        const uPollen = uRuns.reduce((s, a) => s + numberValue(a.unique_tracks_by_class?.["Pollen bees"]), 0);
-        const lastRun = uRuns.length ? formatDate(uRuns[0].created_at) : "Never";
+    const profileMap = Object.fromEntries(mgmtProfiles.map(p => [p.id, p]));
+    const hiveMap = Object.fromEntries(mgmtHives.map(h => [h.id, h.name]));
+    const latestRunId = filteredAnalyses[0].id;
+
+    for (const run of filteredAnalyses) {
+        const owner = profileMap[run.user_id] || {};
+        const normal = numberValue(run.unique_tracks_by_class?.["Normal bees"]);
+        const pollen = numberValue(run.unique_tracks_by_class?.["Pollen bees"]);
 
         const row = document.createElement("tr");
-        addCell(row, user.full_name || "—");
-        addCell(row, user.email);
-        addCell(row, `${uHives.length} (${uHives.map(h => h.name).join(", ") || "None"})`);
-        addCell(row, uRuns.length.toLocaleString());
-        addCell(row, `${uNormal} N / ${uPollen} P`);
-        addCell(row, lastRun);
-
-        // Promote to Manager button
-        const actionCell = document.createElement("td");
-        const promoteBtn = document.createElement("button");
-        promoteBtn.type = "button";
-        promoteBtn.className = "save-role-btn";
-        promoteBtn.textContent = "Make Manager";
-        promoteBtn.addEventListener("click", async () => {
-            if (!confirm(`Promote ${user.full_name || user.email} to Regional Manager for ${user.region}?`)) {
-                return;
-            }
-            const msgEl = document.getElementById("managerActionMessage");
-            promoteBtn.disabled = true;
-            msgEl.textContent = `Promoting ${user.email} to Manager...`;
-            try {
-                const { error } = await window.supabaseClient
-                    .from("profiles")
-                    .update({ role: "manager" })
-                    .eq("id", user.id);
-
-                if (error) throw error;
-                msgEl.textContent = `${user.email} is now a Regional Manager for ${user.region}.`;
-                await loadManagementData();
-            } catch (err) {
-                console.error("Promotion failed:", err);
-                msgEl.textContent = `Could not promote user: ${err.message}`;
-                promoteBtn.disabled = false;
-            }
-        });
-        actionCell.appendChild(promoteBtn);
-        row.appendChild(actionCell);
-
-        tbody.appendChild(row);
+        addCell(row, formatDate(run.created_at));
+        addCell(row, owner.full_name || owner.email || "Unknown");
+        addCell(row, run.hive_id ? (hiveMap[run.hive_id] || "Removed") : "Unassigned");
+        addCell(row, run.video_name || "Untitled");
+        addCell(row, `${run.unique_tracks_seen} (${normal}N / ${pollen}P)`);
+        row.appendChild(buildVideoActionCell(run.result_url, run.id === latestRunId));
+        runsBody.appendChild(row);
     }
 }
 
-function renderAdminConsole(profiles, hives, analyses) {
-    const usersCount = profiles.filter(p => p.role === "user").length;
-    const managersCount = profiles.filter(p => p.role === "manager").length;
-    const adminsCount = profiles.filter(p => p.role === "admin").length;
+function renderAdminPerformanceChart(analyses) {
+    const container = document.getElementById("admPerformanceChart");
+    if (!container) return;
+    container.replaceChildren();
 
-    document.getElementById("admTotalUsers").textContent = profiles.length.toLocaleString();
+    const recent = analyses.slice(0, 8).reverse();
+    if (!recent.length) {
+        const empty = document.createElement("p");
+        empty.className = "empty-analytics";
+        empty.textContent = "No processing runs recorded under the active filter.";
+        container.appendChild(empty);
+        return;
+    }
+
+    const maxSec = Math.max(1, ...recent.map(r => numberValue(r.processing_seconds)));
+    const chartWrap = document.createElement("div");
+    chartWrap.className = "activity-chart";
+    chartWrap.style.minHeight = "140px";
+
+    for (const run of recent) {
+        const sec = numberValue(run.processing_seconds);
+        const fps = numberValue(run.processing_fps);
+
+        const barWrap = document.createElement("div");
+        barWrap.className = "activity-bar-wrap";
+
+        const valLabel = document.createElement("span");
+        valLabel.className = "activity-value";
+        valLabel.textContent = `${sec.toFixed(1)}s`;
+
+        const bar = document.createElement("div");
+        bar.className = "activity-bar";
+        bar.style.height = `${Math.max(6, (sec / maxSec) * 90)}px`;
+        bar.title = `${run.video_name}: ${sec.toFixed(1)}s (${fps.toFixed(1)} FPS)`;
+
+        const nameLabel = document.createElement("span");
+        nameLabel.className = "activity-label";
+        nameLabel.textContent = run.video_name || "Video";
+        nameLabel.title = `${run.video_name} · ${fps.toFixed(1)} FPS`;
+
+        barWrap.append(valLabel, bar, nameLabel);
+        chartWrap.appendChild(barWrap);
+    }
+
+    container.appendChild(chartWrap);
+}
+
+function renderAdminConsole() {
+    const selectedUserId = document.getElementById("admUserFilter")?.value || "";
+    const selectedHiveId = document.getElementById("admHiveFilter")?.value || "";
+
+    const usersCount = mgmtProfiles.filter(p => p.role === "user").length;
+    const managersCount = mgmtProfiles.filter(p => p.role === "manager").length;
+    const adminsCount = mgmtProfiles.filter(p => p.role === "admin").length;
+
+    const beekeeperIds = new Set(mgmtProfiles.filter(p => p.role === "user").map(p => p.id));
+    let filteredHives = mgmtHives.filter(h => beekeeperIds.has(h.user_id));
+    let filteredAnalyses = [...mgmtAnalyses];
+
+    if (selectedUserId) {
+        filteredHives = filteredHives.filter(h => h.user_id === selectedUserId);
+        filteredAnalyses = filteredAnalyses.filter(a => a.user_id === selectedUserId);
+    }
+    if (selectedHiveId) {
+        filteredHives = filteredHives.filter(h => h.id === selectedHiveId);
+        filteredAnalyses = filteredAnalyses.filter(a => a.hive_id === selectedHiveId);
+    }
+
+    document.getElementById("admTotalUsers").textContent = mgmtProfiles.length.toLocaleString();
     document.getElementById("admRoleBreakdown").textContent = `${usersCount} Users · ${managersCount} Managers · ${adminsCount} Admins`;
-    document.getElementById("admTotalHives").textContent = hives.length.toLocaleString();
-    document.getElementById("admTotalRuns").textContent = analyses.length.toLocaleString();
+    document.getElementById("admTotalHives").textContent = filteredHives.length.toLocaleString();
+    document.getElementById("admTotalRuns").textContent = filteredAnalyses.length.toLocaleString();
 
-    const avgFps = analyses.length
-        ? analyses.reduce((s, a) => s + numberValue(a.processing_fps), 0) / analyses.length
+    const avgFps = filteredAnalyses.length
+        ? filteredAnalyses.reduce((s, a) => s + numberValue(a.processing_fps), 0) / filteredAnalyses.length
         : 0;
-    const avgSec = analyses.length
-        ? analyses.reduce((s, a) => s + numberValue(a.processing_seconds), 0) / analyses.length
+    const avgSec = filteredAnalyses.length
+        ? filteredAnalyses.reduce((s, a) => s + numberValue(a.processing_seconds), 0) / filteredAnalyses.length
         : 0;
 
     document.getElementById("admAvgFps").textContent = `${avgFps.toFixed(1)} FPS`;
     document.getElementById("admAvgTime").textContent = `Avg ${avgSec.toFixed(1)}s / video`;
 
+    const profileMap = Object.fromEntries(mgmtProfiles.map(p => [p.id, p]));
+    const hiveMap = Object.fromEntries(mgmtHives.map(h => [h.id, h.name]));
+
+    // -----------------------------------------------------------------
+    // ADMIN PRIORITY CHARTS
+    // -----------------------------------------------------------------
+    // Chart 1: Regional Bee Activity Breakdown
+    const regionAgg = {};
+    for (const run of filteredAnalyses) {
+        const owner = profileMap[run.user_id];
+        const reg = owner?.region || "Unassigned";
+        if (!regionAgg[reg]) regionAgg[reg] = { label: reg, normal: 0, pollen: 0 };
+        regionAgg[reg].normal += numberValue(run.unique_tracks_by_class?.["Normal bees"]);
+        regionAgg[reg].pollen += numberValue(run.unique_tracks_by_class?.["Pollen bees"]);
+    }
+    const regionalItems = Object.values(regionAgg)
+        .filter(r => (r.normal + r.pollen) > 0)
+        .sort((a, b) => (b.normal + b.pollen) - (a.normal + a.pollen));
+
+    renderStackedComparisonList(
+        "admRegionalChart",
+        regionalItems,
+        "No regional bee tracks recorded under the active filter."
+    );
+
+    // Chart 2: Beekeeper / Hive Output Breakdown
+    const contributorAgg = {};
+    for (const run of filteredAnalyses) {
+        const owner = profileMap[run.user_id];
+        const key = selectedUserId
+            ? (run.hive_id ? (hiveMap[run.hive_id] || "Removed Hive") : "Unassigned")
+            : (owner?.full_name || owner?.email || "Unknown");
+
+        if (!contributorAgg[key]) contributorAgg[key] = { label: key, normal: 0, pollen: 0 };
+        contributorAgg[key].normal += numberValue(run.unique_tracks_by_class?.["Normal bees"]);
+        contributorAgg[key].pollen += numberValue(run.unique_tracks_by_class?.["Pollen bees"]);
+    }
+    const contributorItems = Object.values(contributorAgg)
+        .filter(c => (c.normal + c.pollen) > 0)
+        .sort((a, b) => (b.normal + b.pollen) - (a.normal + a.pollen))
+        .slice(0, 6);
+
+    renderStackedComparisonList(
+        "admUserComparisonChart",
+        contributorItems,
+        "No contributor tracks recorded under the active filter."
+    );
+
+    // Chart 3: System Processing Runtime Bar Chart
+    renderAdminPerformanceChart(filteredAnalyses);
+
+    // -----------------------------------------------------------------
+    // POPULATE "ADD / PROMOTE MANAGER" DROPDOWNS
+    // -----------------------------------------------------------------
+    const promoteUserSelect = document.getElementById("promoteUserSelect");
+    const promoteRegionSelect = document.getElementById("promoteRegionSelect");
+    const dynamicRegionNames = availableRegions.map(r => r.name);
+
+    if (promoteUserSelect && promoteRegionSelect) {
+        promoteUserSelect.replaceChildren();
+        const uPlaceholder = document.createElement("option");
+        uPlaceholder.value = "";
+        uPlaceholder.textContent = "-- Select a Regular User to Promote --";
+        promoteUserSelect.appendChild(uPlaceholder);
+
+        for (const u of mgmtProfiles.filter(p => p.role === "user")) {
+            const opt = document.createElement("option");
+            opt.value = u.id;
+            opt.textContent = `${u.full_name || u.email} (${u.email} · ${u.region})`;
+            promoteUserSelect.appendChild(opt);
+        }
+
+        promoteRegionSelect.replaceChildren();
+        const rPlaceholder = document.createElement("option");
+        rPlaceholder.value = "";
+        rPlaceholder.textContent = "-- Select Region to Manage --";
+        promoteRegionSelect.appendChild(rPlaceholder);
+
+        for (const reg of dynamicRegionNames) {
+            const opt = document.createElement("option");
+            opt.value = reg;
+            opt.textContent = reg;
+            promoteRegionSelect.appendChild(opt);
+        }
+    }
+
+    // User & Manager Directory Table
     const usersBody = document.getElementById("adminUsersRows");
     usersBody.replaceChildren();
 
-    // Combine "All Regions" with dynamic regions from Supabase
-    const dynamicRegionNames = availableRegions.map(r => r.name);
     const regionsList = ["All Regions", ...new Set(dynamicRegionNames)];
     const rolesList = ["user", "manager", "admin"];
 
-    for (const account of profiles) {
+    for (const account of mgmtProfiles) {
         const row = document.createElement("tr");
         addCell(row, account.full_name || "—");
         addCell(row, account.email);
 
-        // Role dropdown
         const roleCell = document.createElement("td");
         const roleSelect = document.createElement("select");
         roleSelect.className = "inline-select";
@@ -740,7 +1248,6 @@ function renderAdminConsole(profiles, hives, analyses) {
         roleCell.appendChild(roleSelect);
         row.appendChild(roleCell);
 
-        // Region dropdown
         const regionCell = document.createElement("td");
         const regionSelect = document.createElement("select");
         regionSelect.className = "inline-select";
@@ -754,12 +1261,13 @@ function renderAdminConsole(profiles, hives, analyses) {
         regionCell.appendChild(regionSelect);
         row.appendChild(regionCell);
 
-        const accHives = hives.filter(h => h.user_id === account.id).length;
-        const accRuns = analyses.filter(a => a.user_id === account.id).length;
-        addCell(row, accHives.toLocaleString());
-        addCell(row, accRuns.toLocaleString());
+        const accHives = account.role === "user"
+            ? mgmtHives.filter(h => h.user_id === account.id).length
+            : 0;
+        const accRuns = mgmtAnalyses.filter(a => a.user_id === account.id).length;
+        addCell(row, account.role === "user" ? accHives.toLocaleString() : "N/A");
+        addCell(row, account.role === "user" ? accRuns.toLocaleString() : "N/A");
 
-        // Save button
         const actionCell = document.createElement("td");
         const saveBtn = document.createElement("button");
         saveBtn.type = "button";
@@ -791,25 +1299,47 @@ function renderAdminConsole(profiles, hives, analyses) {
         usersBody.appendChild(row);
     }
 
-    // Global Detailed Telemetry Logs
+// Filtered Global Detailed Telemetry Logs (Search + Show 5 initially + Load 10 more)
     const logsBody = document.getElementById("adminGlobalLogsRows");
+    const paginationWrap = document.getElementById("adminLogsPagination");
+    const countInfoEl = document.getElementById("adminLogsCountInfo");
+    const loadMoreBtn = document.getElementById("adminLoadMoreLogsBtn");
+    const logSearchQuery = (document.getElementById("adminLogsSearch")?.value || "").trim().toLowerCase();
+
     logsBody.replaceChildren();
 
-    if (!analyses.length) {
+    const searchedAnalyses = filteredAnalyses.filter(log => {
+        if (!logSearchQuery) return true;
+        const owner = profileMap[log.user_id] || {};
+        const userName = String(owner.full_name || owner.email || "").toLowerCase();
+        const regionName = String(owner.region || "").toLowerCase();
+        const hiveName = String(log.hive_id ? (hiveMap[log.hive_id] || "removed") : "unassigned").toLowerCase();
+        const videoName = String(log.video_name || "").toLowerCase();
+
+        return (
+            userName.includes(logSearchQuery) ||
+            regionName.includes(logSearchQuery) ||
+            hiveName.includes(logSearchQuery) ||
+            videoName.includes(logSearchQuery)
+        );
+    });
+
+    if (!searchedAnalyses.length) {
+        if (paginationWrap) paginationWrap.hidden = true;
         const row = document.createElement("tr");
         const cell = document.createElement("td");
         cell.colSpan = 9;
         cell.className = "empty-analytics";
-        cell.textContent = "No system analyses recorded yet.";
+        cell.textContent = "No analyses match the selected filter or search.";
         row.appendChild(cell);
         logsBody.appendChild(row);
         return;
     }
 
-    const profileMap = Object.fromEntries(profiles.map(p => [p.id, p]));
-    const hiveMap = Object.fromEntries(hives.map(h => [h.id, h.name]));
+    const latestLogId = searchedAnalyses[0].id;
+    const visibleLogs = searchedAnalyses.slice(0, adminLogsVisibleLimit);
 
-    for (const log of analyses) {
+    for (const log of visibleLogs) {
         const owner = profileMap[log.user_id] || {};
         const normal = numberValue(log.unique_tracks_by_class?.["Normal bees"]);
         const pollen = numberValue(log.unique_tracks_by_class?.["Pollen bees"]);
@@ -823,46 +1353,20 @@ function renderAdminConsole(profiles, hives, analyses) {
         addCell(row, `${log.unique_tracks_seen} (${normal}N / ${pollen}P)`);
         addCell(row, `${log.processed_frames} / ${log.source_frames}`);
         addCell(row, `${numberValue(log.processing_fps).toFixed(1)} FPS (${numberValue(log.processing_seconds).toFixed(1)}s)`);
-
-        const linkCell = document.createElement("td");
-        if (log.result_url) {
-            const a = document.createElement("a");
-            a.className = "history-download";
-            a.href = log.result_url;
-            a.download = "";
-            a.textContent = "Video";
-            linkCell.appendChild(a);
-        } else {
-            linkCell.textContent = "—";
-        }
-        row.appendChild(linkCell);
+        row.appendChild(buildVideoActionCell(log.result_url, log.id === latestLogId));
         logsBody.appendChild(row);
     }
-}
 
-// =====================================================================
-// LOAD PERSONAL ANALYTICS (STRICTLY OWNED BY CURRENT USER)
-// =====================================================================
-async function loadAnalytics() {
-    if (!activeProfile) return;
-    const status = document.getElementById("analyticsMessage");
-    status.textContent = "Loading your saved analytics...";
-    try {
-        const { data, error } = await window.supabaseClient
-            .from("video_analyses")
-            .select("id, hive_id, created_at, video_name, processed_frames, source_frames, processing_seconds, processing_fps, unique_tracks_seen, detection_totals, unique_tracks_by_class, crossings, result_url, note")
-            .eq("user_id", activeProfile.id)
-            .order("created_at", { ascending: false })
-            .limit(100);
-
-        if (error) throw error;
-        renderPersonalAnalytics(data || []);
-        status.textContent = data?.length
-            ? `Showing ${data.length} most recent saved analyses.`
-            : "No saved analyses yet. Your next completed video will appear here.";
-    } catch (error) {
-        console.error("Analytics load failed:", error);
-        status.textContent = `Could not load analytics: ${error.message || "Unknown error"}`;
+    if (paginationWrap && countInfoEl && loadMoreBtn) {
+        paginationWrap.hidden = false;
+        countInfoEl.textContent = `Showing ${visibleLogs.length} of ${searchedAnalyses.length} matching records`;
+        const remaining = searchedAnalyses.length - visibleLogs.length;
+        if (remaining > 0) {
+            loadMoreBtn.hidden = false;
+            loadMoreBtn.textContent = `Load ${Math.min(10, remaining)} more`;
+        } else {
+            loadMoreBtn.hidden = true;
+        }
     }
 }
 
@@ -872,17 +1376,24 @@ document.getElementById("refreshAdminBtn")?.addEventListener("click", loadManage
 document.getElementById("historySearch")?.addEventListener("input", () => renderHistory(myAnalyses));
 
 // =====================================================================
-// VIDEO PROCESSING SUBMISSION
+// USER VIDEO PROCESSING SUBMISSION (REQUIRES A SELECTED HIVE)
 // =====================================================================
-form.addEventListener("submit", async event => {
+form?.addEventListener("submit", async event => {
     event.preventDefault();
+    if (!activeProfile || activeProfile.role !== "user") return;
+
+    const selectedHiveId = document.getElementById("selectedHive")?.value || "";
+    if (!selectedHiveId) {
+        message.textContent = "Please select a hive (or create a new hive above) before processing a video.";
+        document.getElementById("selectedHive")?.focus();
+        return;
+    }
+
     const file = fileInput.files[0];
     if (!file) {
         message.textContent = "Please select a video.";
         return;
     }
-
-    const selectedHiveId = document.getElementById("selectedHive")?.value || "";
 
     const formData = new FormData();
     formData.append("video", file);
@@ -921,9 +1432,8 @@ form.addEventListener("submit", async event => {
             throw new Error(data.error || "Video processing failed.");
         }
 
-        const videoEl = document.getElementById("resultVideo");
-        videoEl.src = data.result_url;
-        videoEl.hidden = false;
+        const viewNewTabEl = document.getElementById("viewResultNewTab");
+        if (viewNewTabEl) viewNewTabEl.href = data.result_url;
 
         document.getElementById("downloadResult").href = data.result_url;
         document.getElementById("uniqueTracks").textContent = data.unique_tracks_seen ?? 0;
@@ -949,7 +1459,6 @@ form.addEventListener("submit", async event => {
             await saveAnalysis(data, file.name, selectedHiveId, session);
             message.textContent = "Video processing completed and saved to your hive history.";
             await loadAnalytics();
-            await loadManagementData();
         } catch (saveError) {
             console.error("Could not save analysis:", saveError);
             message.textContent = `Video processed successfully, but analytics could not be saved: ${saveError.message || "check Supabase table permissions"}`;
@@ -965,15 +1474,21 @@ form.addEventListener("submit", async event => {
 // Boot sequence once auth-guard resolves profile
 window.addEventListener("honeybee:profileReady", async (e) => {
     applyRoleUI(e.detail);
-    await loadHives();
-    await loadAnalytics();
-    await loadManagementData();
+    if (e.detail.role === "user") {
+        await loadHives();
+        await loadAnalytics();
+    } else {
+        await loadManagementData();
+    }
 });
 
-// Fallback in case profileReady fired before script.js registered listener
 if (window.currentUserProfile) {
     applyRoleUI(window.currentUserProfile);
-    loadHives().then(() => loadAnalytics()).then(() => loadManagementData());
+    if (window.currentUserProfile.role === "user") {
+        loadHives().then(() => loadAnalytics());
+    } else {
+        loadManagementData();
+    }
 }
 
 checkModel();

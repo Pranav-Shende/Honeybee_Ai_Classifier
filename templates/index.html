@@ -15,16 +15,19 @@
                 <span class="brand-copy">Honeybee<span>AI</span><small>COLONY INTELLIGENCE</small></span>
             </a>
 
-            <div class="sidebar-label">MY WORKSPACE</div>
-            <nav class="side-nav" aria-label="Main navigation">
-                <a class="nav-link active" href="#overview"><span class="nav-icon">▦</span> Dashboard</a>
-                <a class="nav-link" href="#hives-section"><span class="nav-icon">⬡</span> My Hives</a>
-                <a class="nav-link" href="#analyze"><span class="nav-icon">＋</span> Analyze video</a>
-                <a class="nav-link" href="#results"><span class="nav-icon">◷</span> Latest results</a>
-                <a class="nav-link" href="#analytics"><span class="nav-icon">▥</span> Analytics & history</a>
-            </nav>
+            <!-- User Navigation (Hidden for Manager & Admin) -->
+            <div id="userNavGroup">
+                <div class="sidebar-label">MY WORKSPACE</div>
+                <nav class="side-nav" aria-label="Main navigation">
+                    <a class="nav-link active" href="#overview"><span class="nav-icon">▦</span> Dashboard</a>
+                    <a class="nav-link" href="#hives-section"><span class="nav-icon">⬡</span> My Hives</a>
+                    <a class="nav-link" href="#analyze"><span class="nav-icon">＋</span> Analyze video</a>
+                    <a class="nav-link" href="#results"><span class="nav-icon">◷</span> Latest results</a>
+                    <a class="nav-link" href="#analytics"><span class="nav-icon">▥</span> Analytics & history</a>
+                </nav>
+            </div>
 
-            <!-- Manager & Admin Navigation (Revealed dynamically based on role) -->
+            <!-- Manager & Admin Navigation -->
             <div id="managementNavGroup" hidden>
                 <div class="sidebar-label">MANAGEMENT</div>
                 <nav class="side-nav" aria-label="Management navigation">
@@ -52,6 +55,10 @@
                     <strong id="topbarUserName">Dashboard</strong>
                 </div>
                 <div class="topbar-right">
+                    <button id="themeToggleBtn" class="theme-toggle-btn" type="button" title="Switch Light / Dark Mode">
+                        <span id="themeToggleIcon">☀</span>
+                        <span id="themeToggleText">Light</span>
+                    </button>
                     <span id="roleBadge" class="role-badge role-user">USER · LOADING...</span>
                     <div id="userAvatar" class="avatar">HB</div>
                 </div>
@@ -62,12 +69,13 @@
                     <div>
                         <p class="eyebrow">COLONY MONITORING PLATFORM</p>
                         <h1>Good to see you<span id="welcomeName"></span><span class="accent">.</span></h1>
-                        <p class="welcome-copy">Organize your hives, upload entrance footage, and monitor colony bee activity.</p>
+                        <p id="welcomeSubtitle" class="welcome-copy">Organize your hives, upload entrance footage, and monitor colony bee activity.</p>
                     </div>
-                    <a class="primary-button top-action" href="#analyze"><span>＋</span> New analysis</a>
+                    <a id="newAnalysisTopBtn" class="primary-button top-action" href="#analyze"><span>＋</span> New analysis</a>
                 </section>
 
-                <section class="summary-grid" aria-label="System overview">
+                <!-- USER SUMMARY CARDS (Hidden for Manager & Admin) -->
+                <section id="userSummaryGrid" class="summary-grid" aria-label="System overview">
                     <article class="summary-card">
                         <div class="summary-top"><span class="summary-icon green-icon">⬡</span><span class="card-kicker">APIARY</span></div>
                         <p class="summary-label">Active hives</p>
@@ -94,152 +102,154 @@
                     </article>
                 </section>
 
-                <!-- MY HIVES WORKSPACE PANEL (Add / Remove Hives) -->
-                <section id="hives-section" class="panel hives-panel">
-                    <div class="section-heading">
-                        <div>
-                            <p class="eyebrow">APIARY WORKSPACE</p>
-                            <h2>My Hives</h2>
-                            <p class="section-description">Add or remove hives in your workspace to organize video analyses by colony.</p>
-                        </div>
-                    </div>
-
-                    <form id="addHiveForm" class="add-hive-form">
-                        <input id="hiveNameInput" type="text" placeholder="Hive name (e.g., Hive 1 - North Orchard)" required>
-                        <input id="hiveNoteInput" type="text" placeholder="Optional location or colony note">
-                        <button type="submit" class="primary-button"><span>＋</span> Add Hive</button>
-                    </form>
-                    <p id="hiveMessage" class="hint" role="status"></p>
-
-                    <div id="hivesGrid" class="hives-grid">
-                        <p class="empty-analytics">Loading your hives...</p>
-                    </div>
-                </section>
-
-                <!-- VIDEO UPLOAD & QUICK GUIDE -->
-                <section class="content-grid" style="margin-top: 22px;">
-                    <section class="panel analyze-panel" id="analyze">
+                <!-- ===================================================================== -->
+                <!-- LEVEL 1: USER WORKSPACE (Hives + Upload + Personal Analytics)         -->
+                <!-- Hidden automatically for Manager and Admin                            -->
+                <!-- ===================================================================== -->
+                <div id="userWorkspaceWrapper">
+                    <!-- MY HIVES WORKSPACE PANEL (Add / Edit / Remove Hives) -->
+                    <section id="hives-section" class="panel hives-panel">
                         <div class="section-heading">
-                            <div><p class="eyebrow">START HERE</p><h2>Analyze hive footage</h2><p class="section-description">Select a hive and upload a video to detect normal and pollen-carrying bees.</p></div>
-                            <span class="step-pill"><span class="status-dot"></span> Ready to run</span>
+                            <div>
+                                <p class="eyebrow">APIARY WORKSPACE</p>
+                                <h2>My Hives</h2>
+                                <p class="section-description">Add, edit, or remove hives in your workspace to organize video analyses by colony.</p>
+                            </div>
                         </div>
 
-                        <form id="videoForm">
-                            <div class="form-group" style="margin-bottom: 16px;">
-                                <label class="field-label" for="selectedHive" style="margin-bottom: 8px;">Assign to Hive</label>
-                                <select id="selectedHive" name="hive_id" class="styled-select">
-                                    <option value="">-- General / Unassigned Hive --</option>
+                        <form id="addHiveForm" class="add-hive-form">
+                            <input id="hiveNameInput" type="text" placeholder="Hive name (e.g., Hive 1 - North Orchard)" required>
+                            <input id="hiveNoteInput" type="text" placeholder="Optional location or colony note">
+                            <button type="submit" class="primary-button"><span>＋</span> Add Hive</button>
+                        </form>
+                        <p id="hiveMessage" class="hint" role="status"></p>
+
+                        <div id="hivesGrid" class="hives-grid">
+                            <p class="empty-analytics">Loading your hives...</p>
+                        </div>
+                    </section>
+
+                    <!-- VIDEO UPLOAD & QUICK GUIDE -->
+                    <section class="content-grid" style="margin-top: 22px;">
+                        <section class="panel analyze-panel" id="analyze">
+                            <div class="section-heading">
+                                <div><p class="eyebrow">START HERE</p><h2>Analyze hive footage</h2><p class="section-description">Select a hive and upload a video to detect normal and pollen-carrying bees.</p></div>
+                                <span class="step-pill"><span class="status-dot"></span> Ready to run</span>
+                            </div>
+
+                            <form id="videoForm">
+                                <div class="form-group" style="margin-bottom: 16px;">
+                                <label class="field-label" for="selectedHive" style="margin-bottom: 8px;">Assign to Hive <span style="color: #ef4444;">*</span></label>
+                                <select id="selectedHive" name="hive_id" class="styled-select" required>
+                                    <option value="" disabled selected>-- Select a Hive (Required) --</option>
                                 </select>
                             </div>
 
-                            <label class="field-label" for="videoFile">Video file</label>
-                            <label class="upload-zone" for="videoFile">
-                                <span class="upload-icon">↑</span>
-                                <strong>Choose a hive video</strong>
-                                <span class="upload-description">Select a file from your device</span>
-                                <span class="file-types">MP4 recommended · MP4, MOV, AVI, MKV, WEBM</span>
-                                <input id="videoFile" name="video" type="file" accept="video/mp4,video/quicktime,video/x-msvideo,video/x-matroska,video/webm" required>
-                            </label>
-                            <p class="hint upload-hint">Maximum upload size: 200 MB. Keep this page open during processing.</p>
+                                <label class="field-label" for="videoFile">Video file</label>
+                                <label class="upload-zone" for="videoFile">
+                                    <span class="upload-icon">↑</span>
+                                    <strong>Choose a hive video</strong>
+                                    <span class="upload-description">Select a file from your device</span>
+                                    <span class="file-types">MP4 recommended · MP4, MOV, AVI, MKV, WEBM</span>
+                                    <input id="videoFile" name="video" type="file" accept="video/mp4,video/quicktime,video/x-msvideo,video/x-matroska,video/webm" required>
+                                </label>
+                                <p class="hint upload-hint">Maximum upload size: 200 MB. Keep this page open during processing.</p>
 
-                            <div class="settings-heading"><h3>Detection settings</h3><span>Optional tuning</span></div>
-                            <div class="setting-row">
-                                <div class="setting-copy"><label for="confidence">Detection confidence</label><p>Higher values can reduce weaker detections.</p></div>
-                                <div class="range-control"><input id="confidence" type="range" min="0.05" max="0.90" step="0.05" value="0.25"><output id="confidenceValue" for="confidence">0.25</output></div>
-                            </div>
-                            <div class="setting-row">
-                                <div class="setting-copy"><label for="linePosition">Counting line position</label><p>Adjust the virtual line used for crossing estimates.</p></div>
-                                <div class="range-control"><input id="linePosition" type="range" min="10" max="90" step="5" value="50"><output id="lineValue" for="linePosition">50%</output></div>
-                            </div>
-                            <button id="processButton" class="primary-button process-button" type="submit"><span>✦</span> Process video <span class="button-arrow">→</span></button>
-                        </form>
+                                <div class="settings-heading"><h3>Detection settings</h3><span>Optional tuning</span></div>
+                                <div class="setting-row">
+                                    <div class="setting-copy"><label for="confidence">Detection confidence</label><p>Higher values can reduce weaker detections.</p></div>
+                                    <div class="range-control"><input id="confidence" type="range" min="0.05" max="0.90" step="0.05" value="0.25"><output id="confidenceValue" for="confidence">0.25</output></div>
+                                </div>
+                                <div class="setting-row">
+                                    <div class="setting-copy"><label for="linePosition">Counting line position</label><p>Adjust the virtual line used for crossing estimates.</p></div>
+                                    <div class="range-control"><input id="linePosition" type="range" min="10" max="90" step="5" value="50"><output id="lineValue" for="linePosition">50%</output></div>
+                                </div>
+                                <button id="processButton" class="primary-button process-button" type="submit"><span>✦</span> Process video <span class="button-arrow">→</span></button>
+                            </form>
 
-                        <div id="progressArea" class="progress-area" hidden>
-                            <div class="spinner"></div>
-                            <div><p id="statusMessage" role="status">Processing video...</p><p class="hint">AI analysis is running. Longer videos may take some time.</p></div>
-                        </div>
-                        <p id="message" class="message" role="status"></p>
+                            <div id="progressArea" class="progress-area" hidden>
+                                <div class="spinner"></div>
+                                <div><p id="statusMessage" role="status">Processing video...</p><p class="hint">AI analysis is running. Longer videos may take some time.</p></div>
+                            </div>
+                            <p id="message" class="message" role="status"></p>
+                        </section>
+
+                        <aside class="panel info-panel">
+                            <div class="section-heading compact-heading"><div><p class="eyebrow">QUICK GUIDE</p><h2>How it works</h2></div><span class="guide-icon">✦</span></div>
+                            <div class="guide-list">
+                                <div class="guide-step"><span class="guide-number">01</span><div><strong>Create a hive</strong><p>Add or edit your hives above so every video stays organized by colony.</p></div></div>
+                                <div class="guide-step"><span class="guide-number">02</span><div><strong>Upload footage</strong><p>Select your hive and upload a clear entrance video.</p></div></div>
+                                <div class="guide-step"><span class="guide-number">03</span><div><strong>View or download</strong><p>Open the latest annotated video in a new window or download any past output.</p></div></div>
+                            </div>
+                            <div class="class-legend"><h3>Model classes</h3><div><span class="legend-dot normal-dot"></span><span>Normal bees</span></div><div><span class="legend-dot pollen-dot"></span><span>Pollen bees</span></div></div>
+                            <div class="notice-card"><span class="notice-icon">ⓘ</span><p>Crossing counts are estimates and may need validation against manually reviewed footage.</p></div>
+                        </aside>
                     </section>
 
-                    <aside class="panel info-panel">
-                        <div class="section-heading compact-heading"><div><p class="eyebrow">QUICK GUIDE</p><h2>How it works</h2></div><span class="guide-icon">✦</span></div>
-                        <div class="guide-list">
-                            <div class="guide-step"><span class="guide-number">01</span><div><strong>Create a hive</strong><p>Add your hives above so every video stays organized by colony.</p></div></div>
-                            <div class="guide-step"><span class="guide-number">02</span><div><strong>Upload footage</strong><p>Select your hive and upload a clear entrance video.</p></div></div>
-                            <div class="guide-step"><span class="guide-number">03</span><div><strong>Review results</strong><p>Inspect bee counts and download the annotated output.</p></div></div>
+                    <!-- LATEST RESULTS PANEL -->
+                    <section id="results" class="panel results-panel" hidden>
+                        <div class="section-heading results-heading">
+                            <div>
+                                <p class="eyebrow">COMPLETED RUN</p>
+                                <h2>Latest analysis results</h2>
+                                <p class="section-description">Summary from the video you just processed.</p>
+                            </div>
+                            <div class="action-btn-group">
+                                <a id="viewResultNewTab" class="secondary-button" target="_blank" rel="noopener noreferrer"><span>↗</span> View video</a>
+                                <a id="downloadResult" class="download" download="honeybee-analysis.mp4"><span>↓</span> Download annotated video</a>
+                            </div>
                         </div>
-                        <div class="class-legend"><h3>Model classes</h3><div><span class="legend-dot normal-dot"></span><span>Normal bees</span></div><div><span class="legend-dot pollen-dot"></span><span>Pollen bees</span></div></div>
-                        <div class="notice-card"><span class="notice-icon">ⓘ</span><p>Crossing counts are estimates and may need validation against manually reviewed footage.</p></div>
-                    </aside>
-                </section>
+                        <div class="metrics">
+                            <article class="metric"><span class="metric-icon">⌘</span><span class="metric-label">Unique tracks seen</span><strong id="uniqueTracks">0</strong></article>
+                            <article class="metric"><span class="metric-icon in-icon">↙</span><span class="metric-label">Estimated IN</span><strong id="inCount">0</strong></article>
+                            <article class="metric"><span class="metric-icon out-icon">↗</span><span class="metric-label">Estimated OUT</span><strong id="outCount">0</strong></article>
+                        </div>
+                        <div class="result-details-grid">
+                            <div class="result-subpanel"><h3>Unique tracks by class</h3><div id="classCounts" class="class-counts"></div></div>
+                            <div class="result-subpanel"><h3>Crossings by class</h3><div class="table-wrapper"><table><thead><tr><th>Class</th><th>IN</th><th>OUT</th></tr></thead><tbody id="crossingRows"></tbody></table></div></div>
+                        </div>
+                        <p id="analysisNote" class="hint analysis-note"></p>
+                    </section>
 
-                <!-- LATEST RESULTS PANEL -->
-                <section id="results" class="panel results-panel" hidden>
-                    <div class="section-heading results-heading"><div><p class="eyebrow">COMPLETED RUN</p><h2>Latest analysis results</h2><p class="section-description">Summary from the video you just processed.</p></div><a id="downloadResult" class="download" download="honeybee-analysis.mp4"><span>↓</span> Download annotated video</a></div>
-                    <video id="resultVideo" controls hidden playsinline></video>
-                    <div class="metrics">
-                        <article class="metric"><span class="metric-icon">⌘</span><span class="metric-label">Unique tracks seen</span><strong id="uniqueTracks">0</strong></article>
-                        <article class="metric"><span class="metric-icon in-icon">↙</span><span class="metric-label">Estimated IN</span><strong id="inCount">0</strong></article>
-                        <article class="metric"><span class="metric-icon out-icon">↗</span><span class="metric-label">Estimated OUT</span><strong id="outCount">0</strong></article>
-                    </div>
-                    <div class="result-details-grid">
-                        <div class="result-subpanel"><h3>Unique tracks by class</h3><div id="classCounts" class="class-counts"></div></div>
-                        <div class="result-subpanel"><h3>Crossings by class</h3><div class="table-wrapper"><table><thead><tr><th>Class</th><th>IN</th><th>OUT</th></tr></thead><tbody id="crossingRows"></tbody></table></div></div>
-                    </div>
-                    <p id="analysisNote" class="hint analysis-note"></p>
-                </section>
-
-                <!-- PERSONAL ANALYTICS & HISTORY (Basic for User; Extended Telemetry for Manager/Admin) -->
-                <section id="analytics" class="panel analytics-panel">
-                    <div class="section-heading">
-                        <div><p class="eyebrow">YOUR ACTIVITY</p><h2>My analytics & history</h2><p class="section-description">Summary of your saved hive video analyses.</p></div>
-                        <button id="refreshAnalytics" class="secondary-button" type="button">Refresh data ↻</button>
-                    </div>
-                    <div class="analytics-stats">
-                        <article class="analytics-stat"><span>Total analyses</span><strong id="analyticsTotal">0</strong><small>Completed video runs</small></article>
-                        <article class="analytics-stat"><span>Unique tracks</span><strong id="analyticsTracks">0</strong><small>Sum across saved runs</small></article>
-                        <article class="analytics-stat"><span>Normal bees</span><strong id="analyticsNormal">0</strong><small>Unique tracks by class</small></article>
-                        <article class="analytics-stat"><span>Pollen bees</span><strong id="analyticsPollen">0</strong><small>Unique tracks by class</small></article>
-                    </div>
-                    <div class="analytics-chart-grid">
-                        <div class="analytics-subpanel">
-                            <div class="subpanel-heading"><h3>Bee class distribution</h3><span>Unique tracks summed across runs</span></div>
-                            <div id="classDistribution" class="distribution-chart">
-                                <p class="empty-analytics">Complete an analysis to see class distribution.</p>
+                    <!-- PERSONAL ANALYTICS & HISTORY -->
+                    <section id="analytics" class="panel analytics-panel">
+                        <div class="section-heading">
+                            <div><p class="eyebrow">YOUR ACTIVITY</p><h2>My analytics & history</h2><p class="section-description">Summary of your saved hive video analyses.</p></div>
+                            <button id="refreshAnalytics" class="secondary-button" type="button">Refresh data ↻</button>
+                        </div>
+                        <div class="analytics-stats">
+                            <article class="analytics-stat"><span>Total analyses</span><strong id="analyticsTotal">0</strong><small>Completed video runs</small></article>
+                            <article class="analytics-stat"><span>Unique tracks</span><strong id="analyticsTracks">0</strong><small>Sum across saved runs</small></article>
+                            <article class="analytics-stat"><span>Normal bees</span><strong id="analyticsNormal">0</strong><small>Unique tracks by class</small></article>
+                            <article class="analytics-stat"><span>Pollen bees</span><strong id="analyticsPollen">0</strong><small>Unique tracks by class</small></article>
+                        </div>
+                        <div class="analytics-chart-grid">
+                            <div class="analytics-subpanel">
+                                <div class="subpanel-heading"><h3>Bee class distribution</h3><span>Unique tracks summed across runs</span></div>
+                                <div id="classDistribution" class="distribution-chart">
+                                    <p class="empty-analytics">Complete an analysis to see class distribution.</p>
+                                </div>
+                            </div>
+                            <div class="analytics-subpanel">
+                                <div class="subpanel-heading"><h3>Recent activity</h3><span>Tracks per analysis · last 7 runs</span></div>
+                                <div id="activityChart" class="activity-chart">
+                                    <p class="empty-analytics">Your saved analyses will appear here.</p>
+                                </div>
                             </div>
                         </div>
-                        <div class="analytics-subpanel">
-                            <div class="subpanel-heading"><h3>Recent activity</h3><span>Tracks per analysis · last 7 runs</span></div>
-                            <div id="activityChart" class="activity-chart">
-                                <p class="empty-analytics">Your saved analyses will appear here.</p>
-                            </div>
+                        <div class="history-heading">
+                            <div><h3>Analysis history</h3><p>View is enabled for your latest processed video; download is available for all videos.</p></div>
+                            <input id="historySearch" class="history-search" type="search" placeholder="Search video or hive..." aria-label="Search analysis history">
                         </div>
-                        <!-- Advanced subpanels hidden for basic 'user' role, shown for 'manager' & 'admin' -->
-                        <div class="analytics-subpanel advanced-telemetry" hidden>
-                            <div class="subpanel-heading"><h3>Video-by-video comparison</h3><span>Normal vs pollen bees</span></div>
-                            <div id="videoComparisonChart" class="comparison-chart">
-                                <p class="empty-analytics">Saved video comparisons will appear here.</p>
-                            </div>
+                        <div class="table-wrapper history-table-wrapper">
+                            <table class="history-table">
+                                <thead><tr><th>Date</th><th>Hive</th><th>Video</th><th>Tracks</th><th>Normal / Pollen</th><th>Annotated Video</th></tr></thead>
+                                <tbody id="historyRows"><tr><td colspan="6" class="empty-analytics">Loading your history...</td></tr></tbody>
+                            </table>
                         </div>
-                        <div class="analytics-subpanel advanced-telemetry" hidden>
-                            <div class="subpanel-heading"><h3>Processing performance</h3><span>Recent saved runs</span></div>
-                            <div id="performanceChart" class="performance-chart">
-                                <p class="empty-analytics">Processing metrics will appear here.</p>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="history-heading">
-                        <div><h3>Analysis history</h3><p>Filter your saved runs by video or hive.</p></div>
-                        <input id="historySearch" class="history-search" type="search" placeholder="Search video or hive..." aria-label="Search analysis history">
-                    </div>
-                    <div class="table-wrapper history-table-wrapper">
-                        <table class="history-table">
-                            <thead><tr><th>Date</th><th>Hive</th><th>Video</th><th>Tracks</th><th>Normal / Pollen</th><th>Result</th></tr></thead>
-                            <tbody id="historyRows"><tr><td colspan="6" class="empty-analytics">Loading your history...</td></tr></tbody>
-                        </table>
-                    </div>
-                    <p id="analyticsMessage" class="hint analytics-message" role="status"></p>
-                </section>
+                        <p id="analyticsMessage" class="hint analytics-message" role="status"></p>
+                    </section>
+                </div>
 
                 <!-- ===================================================================== -->
                 <!-- LEVEL 2: REGIONAL MANAGER HUB (Visible to 'manager' and 'admin')      -->
@@ -249,32 +259,51 @@
                         <div>
                             <p class="eyebrow">REGIONAL OVERSIGHT · LEVEL 2</p>
                             <h2>Regional Hub — <span id="managerRegionTitle">Vidarbha</span></h2>
-                            <p class="section-description">Monitor beekeepers, add new registration regions, and promote regional users to managers.</p>
+                            <p class="section-description">Filter and analyze beekeeper colonies and video runs across your territory.</p>
                         </div>
                         <button id="refreshManagerBtn" class="secondary-button" type="button">Refresh regional data ↻</button>
                     </div>
 
-                    <!-- Manager Add New Region Control -->
-                    <div class="result-subpanel" style="margin-bottom: 18px;">
-                        <h3>Add Registration Region</h3>
-                        <p class="section-description" style="margin-bottom: 12px;">New regions immediately become available for new beekeepers on the registration page.</p>
-                        <form id="addRegionForm" class="add-hive-form" style="grid-template-columns: 1fr auto;">
-                            <input id="newRegionInput" type="text" placeholder="e.g., Chhattisgarh or Satpura Belt" required>
-                            <button type="submit" class="primary-button"><span>＋</span> Add Region</button>
-                        </form>
-                        <p id="regionStatusMessage" class="hint" role="status" style="margin-bottom: 6px;"></p>
-                        <div id="activeRegionsBadges" style="display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px;"></div>
+                    <!-- Manager Filter Bar (Filter by Beekeeper & Hive) -->
+                    <div class="filter-toolbar">
+                        <div class="filter-field">
+                            <label for="mgrUserFilter">Filter by Beekeeper</label>
+                            <select id="mgrUserFilter" class="styled-select">
+                                <option value="">All Regional Beekeepers</option>
+                            </select>
+                        </div>
+                        <div class="filter-field">
+                            <label for="mgrHiveFilter">Filter by Hive</label>
+                            <select id="mgrHiveFilter" class="styled-select">
+                                <option value="">All Hives</option>
+                            </select>
+                        </div>
+                        <button id="mgrResetFiltersBtn" type="button" class="secondary-button">Reset Filters</button>
                     </div>
 
                     <div class="analytics-stats">
-                        <article class="analytics-stat"><span>Regional Beekeepers</span><strong id="mgrTotalUsers">0</strong><small>Registered users in region</small></article>
-                        <article class="analytics-stat"><span>Regional Hives</span><strong id="mgrTotalHives">0</strong><small>Total active colonies</small></article>
-                        <article class="analytics-stat"><span>Regional Runs</span><strong id="mgrTotalRuns">0</strong><small>Completed video analyses</small></article>
-                        <article class="analytics-stat"><span>Pollen Foraging Ratio</span><strong id="mgrPollenRatio">0%</strong><small>Pollen vs total regional tracks</small></article>
+                        <article class="analytics-stat"><span>Filtered Beekeepers</span><strong id="mgrTotalUsers">0</strong><small>Users in scope</small></article>
+                        <article class="analytics-stat"><span>Filtered Hives</span><strong id="mgrTotalHives">0</strong><small>Active user colonies</small></article>
+                        <article class="analytics-stat"><span>Filtered Runs</span><strong id="mgrTotalRuns">0</strong><small>Video analyses</small></article>
+                        <article class="analytics-stat"><span>Pollen Foraging Ratio</span><strong id="mgrPollenRatio">0%</strong><small>Pollen vs total tracks</small></article>
                     </div>
-
+                    <!-- Manager Visual Analytics Charts -->
+                    <div class="analytics-chart-grid" style="margin-bottom: 22px;">
+                        <div class="analytics-subpanel">
+                            <div class="subpanel-heading"><h3>Regional Bee Distribution</h3><span>Normal vs Pollen tracks</span></div>
+                            <div id="mgrClassDistribution" class="distribution-chart">
+                                <p class="empty-analytics">No regional track data yet.</p>
+                            </div>
+                        </div>
+                        <div class="analytics-subpanel">
+                            <div class="subpanel-heading"><h3>Beekeeper Activity Comparison</h3><span>Total bee tracks per beekeeper</span></div>
+                            <div id="mgrBeekeeperChart" class="comparison-chart">
+                                <p class="empty-analytics">No regional beekeeper runs yet.</p>
+                            </div>
+                        </div>
+                    </div>
                     <div class="history-heading" style="margin-top: 10px;">
-                        <div><h3>Beekeepers in Region</h3><p>Activity breakdown per user and permission to promote users to Manager.</p></div>
+                        <div><h3>Beekeepers & Hives Overview</h3><p>Breakdown per user and their managed colonies.</p></div>
                     </div>
                     <div class="table-wrapper history-table-wrapper">
                         <table class="history-table">
@@ -282,19 +311,38 @@
                                 <tr>
                                     <th>Beekeeper</th>
                                     <th>Email</th>
-                                    <th>Hives</th>
+                                    <th>User Hives</th>
                                     <th>Videos</th>
                                     <th>Normal / Pollen</th>
                                     <th>Last Active</th>
-                                    <th>Permissions</th>
                                 </tr>
                             </thead>
                             <tbody id="managerUsersRows">
-                                <tr><td colspan="7" class="empty-analytics">Loading regional beekeepers...</td></tr>
+                                <tr><td colspan="6" class="empty-analytics">Loading regional beekeepers...</td></tr>
                             </tbody>
                         </table>
                     </div>
-                    <p id="managerActionMessage" class="hint analytics-message" role="status"></p>
+
+                    <div class="history-heading" style="margin-top: 24px;">
+                        <div><h3>Regional Video Analyses</h3><p>View is enabled on the latest run; download is available for all runs.</p></div>
+                    </div>
+                    <div class="table-wrapper history-table-wrapper">
+                        <table class="history-table">
+                            <thead>
+                                <tr>
+                                    <th>Date</th>
+                                    <th>Beekeeper</th>
+                                    <th>Hive</th>
+                                    <th>Video</th>
+                                    <th>Tracks (N / P)</th>
+                                    <th>Annotated Video</th>
+                                </tr>
+                            </thead>
+                            <tbody id="managerAnalysesRows">
+                                <tr><td colspan="6" class="empty-analytics">Loading regional analyses...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
                 </section>
 
                 <!-- ===================================================================== -->
@@ -305,21 +353,88 @@
                         <div>
                             <p class="eyebrow">SYSTEM ADMINISTRATION · LEVEL 3</p>
                             <h2>Global Admin Console</h2>
-                            <p class="section-description">Full visibility across all regions, managers, and users with role & region assignment controls and detailed telemetry.</p>
+                            <p class="section-description">Manage managers, assign regions, and analyze telemetry filtered by any user or hive across all territories.</p>
                         </div>
                         <button id="refreshAdminBtn" class="secondary-button" type="button">Refresh system data ↻</button>
                     </div>
 
+                    <!-- Admin Tool: Add / Promote Manager & Add Region -->
+                    <div class="result-details-grid" style="margin-bottom: 20px;">
+                        <div class="result-subpanel">
+                            <h3>Add / Promote Manager</h3>
+                            <p class="section-description" style="margin-bottom: 12px;">Promote a registered user to Regional Manager and assign their territory.</p>
+                            <form id="promoteManagerForm" class="stack-form">
+                                <select id="promoteUserSelect" class="styled-select" required>
+                                    <option value="">-- Select a Registered User --</option>
+                                </select>
+                                <select id="promoteRegionSelect" class="styled-select" required>
+                                    <option value="">-- Select Assigned Region --</option>
+                                </select>
+                                <button type="submit" class="primary-button"><span>＋</span> Assign as Manager</button>
+                            </form>
+                            <p id="promoteManagerMsg" class="hint" role="status" style="margin-top: 8px;"></p>
+                        </div>
+
+                        <div class="result-subpanel">
+                            <h3>Manage Registration Regions</h3>
+                            <p class="section-description" style="margin-bottom: 12px;">Add approved territories for new beekeeper sign-ups.</p>
+                            <form id="addRegionForm" class="add-hive-form" style="grid-template-columns: 1fr auto;">
+                                <input id="newRegionInput" type="text" placeholder="e.g., Chhattisgarh or Satpura Belt" required>
+                                <button type="submit" class="primary-button"><span>＋</span> Add</button>
+                            </form>
+                            <p id="regionStatusMessage" class="hint" role="status" style="margin-bottom: 6px;"></p>
+                            <div id="activeRegionsBadges" style="display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px;"></div>
+                        </div>
+                    </div>
+
+                    <!-- Admin Global Filter Bar (Filter by User & Hive) -->
+                    <div class="filter-toolbar">
+                        <div class="filter-field">
+                            <label for="admUserFilter">Filter Analytics by Beekeeper</label>
+                            <select id="admUserFilter" class="styled-select">
+                                <option value="">All Users (Global)</option>
+                            </select>
+                        </div>
+                        <div class="filter-field">
+                            <label for="admHiveFilter">Filter Analytics by Hive</label>
+                            <select id="admHiveFilter" class="styled-select">
+                                <option value="">All User Hives</option>
+                            </select>
+                        </div>
+                        <button id="admResetFiltersBtn" type="button" class="secondary-button">Reset Filters</button>
+                    </div>
+
                     <div class="analytics-stats">
                         <article class="analytics-stat"><span>Total Accounts</span><strong id="admTotalUsers">0</strong><small id="admRoleBreakdown">0 Users · 0 Managers · 0 Admins</small></article>
-                        <article class="analytics-stat"><span>Global Hives</span><strong id="admTotalHives">0</strong><small>Across all regions</small></article>
-                        <article class="analytics-stat"><span>Global Videos</span><strong id="admTotalRuns">0</strong><small>Total system analyses</small></article>
+                        <article class="analytics-stat"><span>Filtered Hives</span><strong id="admTotalHives">0</strong><small>User colonies in filter</small></article>
+                        <article class="analytics-stat"><span>Filtered Videos</span><strong id="admTotalRuns">0</strong><small>Analyses in filter</small></article>
                         <article class="analytics-stat"><span>Avg System Speed</span><strong id="admAvgFps">0.0 FPS</strong><small id="admAvgTime">Avg 0.0s / video</small></article>
+                    </div>
+                    <!-- Admin Priority Visual Analytics Charts -->
+                    <div class="analytics-chart-grid" style="margin-bottom: 24px;">
+                        <div class="analytics-subpanel">
+                            <div class="subpanel-heading"><h3>Regional Bee Activity</h3><span>Normal vs Pollen tracks by territory</span></div>
+                            <div id="admRegionalChart" class="comparison-chart">
+                                <p class="empty-analytics">No regional telemetry yet.</p>
+                            </div>
+                        </div>
+                        <div class="analytics-subpanel">
+                            <div class="subpanel-heading"><h3>Beekeeper / Hive Output</h3><span>Top contributors under active filter</span></div>
+                            <div id="admUserComparisonChart" class="comparison-chart">
+                                <p class="empty-analytics">No user runs under active filter.</p>
+                            </div>
+                        </div>
+                        <div class="analytics-subpanel" style="grid-column: 1 / -1;">
+                            <div class="subpanel-heading"><h3>Processing Time & Throughput</h3><span>Recent runs duration (seconds) under active filter</span></div>
+                            <div id="admPerformanceChart" class="performance-chart">
+                                <p class="empty-analytics">No processing runs recorded yet.</p>
+                            </div>
+                        </div>
                     </div>
 
                     <!-- User & Manager Directory with Role/Region Controls -->
                     <div class="history-heading" style="margin-top: 12px;">
-                        <div><h3>User & Manager Directory</h3><p>Assign roles (User / Manager / Admin) and regional territories.</p></div>
+                        <div><h3>User & Manager Directory</h3><p>Edit roles (User / Manager / Admin) and regional territories.</p></div>
                     </div>
                     <div class="table-wrapper history-table-wrapper">
                         <table class="history-table">
@@ -343,7 +458,11 @@
 
                     <!-- Detailed Global Video Telemetry Log -->
                     <div class="history-heading" style="margin-top: 26px;">
-                        <div><h3>Detailed Global Analysis Telemetry</h3><p>Full system-wide processing logs including frame sampling and inference speed.</p></div>
+                        <div>
+                            <h3>Detailed Analysis Telemetry</h3>
+                            <p>Filtered system-wide logs. View opens the latest run in a new window; Download is available for all runs.</p>
+                        </div>
+                        <input id="adminLogsSearch" class="history-search" type="search" placeholder="Search user, region, hive, or video..." aria-label="Search global telemetry logs">
                     </div>
                     <div class="table-wrapper history-table-wrapper">
                         <table class="history-table">
@@ -357,13 +476,17 @@
                                     <th>Tracks (N / P)</th>
                                     <th>Frames (Proc / Src)</th>
                                     <th>Speed</th>
-                                    <th>Output</th>
+                                    <th>Annotated Video</th>
                                 </tr>
                             </thead>
                             <tbody id="adminGlobalLogsRows">
                                 <tr><td colspan="9" class="empty-analytics">Loading global logs...</td></tr>
                             </tbody>
                         </table>
+                    </div>
+                    <div id="adminLogsPagination" style="display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px;" hidden>
+                        <span id="adminLogsCountInfo" class="hint" style="margin: 0;"></span>
+                        <button id="adminLoadMoreLogsBtn" type="button" class="secondary-button">Load 10 more</button>
                     </div>
                 </section>
 
@@ -379,12 +502,14 @@
     <script>
         const videoPicker = document.getElementById('videoFile');
         const uploadZone = document.querySelector('.upload-zone');
-        videoPicker.addEventListener('change', () => {
-            const file = videoPicker.files && videoPicker.files[0];
-            const title = uploadZone.querySelector('strong');
-            title.textContent = file ? file.name : 'Choose a hive video';
-            uploadZone.classList.toggle('has-file', Boolean(file));
-        });
+        if (videoPicker && uploadZone) {
+            videoPicker.addEventListener('change', () => {
+                const file = videoPicker.files && videoPicker.files[0];
+                const title = uploadZone.querySelector('strong');
+                title.textContent = file ? file.name : 'Choose a hive video';
+                uploadZone.classList.toggle('has-file', Boolean(file));
+            });
+        }
     </script>
 </body>
 </html>
