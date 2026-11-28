@@ -15,7 +15,6 @@ from flask import Flask, jsonify, render_template, request, url_for
 from PIL import Image
 from ultralytics import YOLO
 import torch
-import cv2
 
 torch.set_num_threads(1)
 torch.set_num_interop_threads(1)
@@ -36,6 +35,7 @@ app.config["MAX_CONTENT_LENGTH"] = 200 * 1024 * 1024
 MODEL_PATH = BASE_DIR / "best.pt"
 model = None
 
+
 def ensure_model_loaded():
     global model
 
@@ -43,6 +43,7 @@ def ensure_model_loaded():
         model = YOLO(str(MODEL_PATH))
 
     return model
+
 
 IMAGE_EXTENSIONS = {"jpg", "jpeg", "png", "webp"}
 VIDEO_EXTENSIONS = {"mp4", "mov", "avi", "mkv", "webm"}
@@ -60,6 +61,7 @@ def class_name(class_id):
     if isinstance(names, dict):
         return str(names.get(class_id, f"class_{class_id}"))
     return str(names[class_id])
+
 
 def require_auth(view_function):
     @wraps(view_function)
@@ -96,6 +98,7 @@ def require_auth(view_function):
         return view_function(*args, **kwargs)
 
     return wrapped
+
 
 @app.route("/")
 def index():
@@ -226,9 +229,9 @@ def process_video():
             return jsonify({"error": "Invalid video dimensions."}), 400
 
         # Sample at ~10 FPS for reliable ByteTrack ID persistence across frames
-        target_tracking_fps = 10.0
+        target_tracking_fps = 15.0
         frame_interval = max(1, round(fps / target_tracking_fps))
-        max_processed_frames = 350
+        max_processed_frames = 450
         if (total_frames / frame_interval) > max_processed_frames:
             frame_interval = max(1, round(total_frames / max_processed_frames))
 
@@ -252,17 +255,25 @@ def process_video():
                 "error": "Could not create output video on this system."
             }), 500
 
-        # State tracking per track_id: "INSIDE" (inside silver entrance box) or "OUTSIDE"
-        track_initial_state = {}
+        # State tracking per track_id using body center (cx, cy)
+        track_history = {}  # track_id -> list of ("INSIDE" | "OUTSIDE")
         unique_bees = {}
-        counted_ids = set()
+        counted_directions = set()  # Stores (track_id, "IN") or (track_id, "OUT")
         crossings = {
             "IN": {"Normal bees": 0, "Pollen bees": 0},
             "OUT": {"Normal bees": 0, "Pollen bees": 0}
         }
 
-        def is_inside_wall(cx, cy):
-            return (wall_left <= cx <= wall_right) and (wall_top <= cy <= wall_bottom)
+        def point_in_wall(cx, cy):
+            # 6px bottom buffer prevents bees sitting on the blue landing board lip from starting INSIDE
+            effective_bottom = max(wall_top + 8, wall_bottom - 6)
+            return (wall_left <= cx <= wall_right) and (wall_top <= cy <= effective_bottom)
+
+        tracker_cfg = (
+            str(BASE_DIR / "bytetrack_bees.yaml")
+            if (BASE_DIR / "bytetrack_bees.yaml").exists()
+            else "bytetrack.yaml"
+        )
 
         processed_frames = 0
         detection_totals = {}
@@ -283,7 +294,7 @@ def process_video():
             result = model.track(
                 frame,
                 persist=True,
-                tracker="bytetrack.yaml",
+                tracker=tracker_cfg,
                 conf=confidence,
                 iou=0.5,
                 imgsz=640,
@@ -293,7 +304,6 @@ def process_video():
             annotated = result.plot()
             overlay = annotated.copy()
 
-            # Draw the exact user-resized Virtual Wall rectangle
             cv2.rectangle(
                 overlay,
                 (wall_left, wall_top),
@@ -326,9 +336,7 @@ def process_video():
             if boxes is not None:
                 for cls_id in boxes.cls.cpu().numpy().astype(int):
                     name = class_name(int(cls_id))
-                    detection_totals[name] = (
-                        detection_totals.get(name, 0) + 1
-                    )
+                    detection_totals[name] = detection_totals.get(name, 0) + 1
 
                 if boxes.id is not None:
                     ids = boxes.id.cpu().numpy().astype(int)
@@ -336,50 +344,47 @@ def process_video():
                     classes = boxes.cls.cpu().numpy().astype(int)
 
                     for track_id, box, cls_id in zip(ids, xyxy, classes):
-                        x1, y1, x2, y2 = box
-                        center_x = int((x1 + x2) / 2)
-                        center_y = int((y1 + y2) / 2)
+                        bx1, by1, bx2, by2 = box
+                        cx = int((bx1 + bx2) / 2)
+                        cy = int((by1 + by2) / 2)
                         name = class_name(int(cls_id))
                         unique_bees[track_id] = name
 
-                        current_state = "INSIDE" if is_inside_wall(center_x, center_y) else "OUTSIDE"
+                        state = "INSIDE" if point_in_wall(cx, cy) else "OUTSIDE"
+                        history = track_history.setdefault(track_id, [])
+                        history.append(state)
 
-                        if track_id not in track_initial_state:
-                            track_initial_state[track_id] = current_state
-                        elif track_id not in counted_ids:
-                            initial_state = track_initial_state[track_id]
+                        # Draw center dot so you can visually verify state in output video
+                        dot_color = (0, 255, 255) if state == "INSIDE" else (255, 255, 255)
+                        cv2.circle(annotated, (cx, cy), 4, dot_color, -1)
+
+                        if len(history) >= 2:
+                            prev_state = history[-2]
                             direction = None
 
-                            # Bee started OUTSIDE and entered INSIDE the entrance plate -> IN
-                            if initial_state == "OUTSIDE" and current_state == "INSIDE":
+                            # Entered the silver entrance plate from outside -> IN
+                            if prev_state == "OUTSIDE" and state == "INSIDE":
                                 direction = "IN"
-                            # Bee emerged from INSIDE the entrance plate and moved OUTSIDE -> OUT
-                            elif initial_state == "INSIDE" and current_state == "OUTSIDE":
+                            # Exited from inside the silver entrance plate to outside -> OUT
+                            elif prev_state == "INSIDE" and state == "OUTSIDE":
                                 direction = "OUT"
 
-                            if direction:
+                            if direction and (track_id, direction) not in counted_directions:
                                 if name not in crossings[direction]:
                                     crossings[direction][name] = 0
                                 crossings[direction][name] += 1
-                                counted_ids.add(track_id)
+                                counted_directions.add((track_id, direction))
+
+            total_in = sum(crossings["IN"].values())
+            total_out = sum(crossings["OUT"].values())
 
             cv2.putText(
                 annotated,
-                f"IN: {sum(crossings['IN'].values())}",
+                f"IN: {total_in} | OUT: {total_out} | TOTAL: {total_in + total_out}",
                 (20, 35),
                 cv2.FONT_HERSHEY_SIMPLEX,
-                0.8,
+                0.75,
                 (0, 255, 0),
-                2
-            )
-
-            cv2.putText(
-                annotated,
-                f"OUT: {sum(crossings['OUT'].values())}",
-                (20, 70),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.8,
-                (0, 0, 255),
                 2
             )
 
@@ -440,6 +445,12 @@ def process_video():
                 "error": "Video was processed, but browser-compatible encoding failed."
             }), 500
 
+        total_in = sum(crossings["IN"].values())
+        total_out = sum(crossings["OUT"].values())
+        total_crossings = total_in + total_out
+        crossing_track_ids = {tid for (tid, _) in counted_directions}
+        non_crossing_tracks = len(set(unique_bees.keys()) - crossing_track_ids)
+
         return jsonify({
             "success": True,
             "result_url": url_for("static", filename=f"results/{output_name}"),
@@ -449,17 +460,22 @@ def process_video():
             "target_frames": max_processed_frames,
             "processing_seconds": round(elapsed_seconds, 2),
             "processing_fps": round(processing_fps, 2),
-            "unique_tracks_seen": len(unique_bees),
+            "unique_tracks_seen": total_crossings,
+            "raw_unique_tracks_seen": len(unique_bees),
+            "total_in": total_in,
+            "total_out": total_out,
+            "total_crossings": total_crossings,
+            "non_crossing_tracks": non_crossing_tracks,
             "detection_totals_across_frames": detection_totals,
             "unique_tracks_by_class": {
-                name: sum(1 for value in unique_bees.values() if value == name)
-                for name in set(unique_bees.values())
+                name: crossings["IN"].get(name, 0) + crossings["OUT"].get(name, 0)
+                for name in ("Normal bees", "Pollen bees")
             },
             "crossings": crossings,
             "wall_box_normalized": {"x1": wx1, "y1": wy1, "x2": wx2, "y2": wy2},
             "note": (
-                "Counts reflect verified crossings into or out of the user-defined entrance wall box. "
-                "Bees that disappear without crossing are excluded."
+                f"Total crossings: {total_in} IN + {total_out} OUT = {total_crossings}. "
+                f"({non_crossing_tracks} landing-board tracks did not cross the entrance plate.)"
             )
         })
 
@@ -477,12 +493,14 @@ def process_video():
         if input_path is not None:
             input_path.unlink(missing_ok=True)
 
+
 @app.route("/api/config")
 def public_config():
     return jsonify({
         "supabase_url": os.getenv("SUPABASE_URL"),
         "supabase_publishable_key": os.getenv("SUPABASE_PUBLISHABLE_KEY")
     })
+
 
 @app.route("/login")
 def login_page():
@@ -492,6 +510,7 @@ def login_page():
 @app.route("/register")
 def register_page():
     return render_template("register.html")
+
 
 @app.errorhandler(413)
 def file_too_large(error):
@@ -509,10 +528,11 @@ jwks_client = (
     else None
 )
 
+
 @app.route("/health", methods=["GET"])
 def health():
     return {"status": "healthy"}, 200
 
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(debug=True) 
