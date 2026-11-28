@@ -196,8 +196,11 @@ def process_video():
         confidence = float(request.form.get("confidence", 0.25))
         confidence = max(0.05, min(confidence, 0.95))
 
-        line_percent = float(request.form.get("line_percent", 50))
-        line_percent = max(10, min(line_percent, 90))
+        # Read user-calibrated normalized rectangle [0.0 .. 1.0]
+        wx1 = max(0.0, min(0.95, float(request.form.get("wall_x1", 0.08))))
+        wy1 = max(0.0, min(0.95, float(request.form.get("wall_y1", 0.48))))
+        wx2 = max(wx1 + 0.05, min(1.0, float(request.form.get("wall_x2", 0.78))))
+        wy2 = max(wy1 + 0.05, min(1.0, float(request.form.get("wall_y2", 0.70))))
 
         input_path = UPLOAD_DIR / f"{uuid4().hex}_{Path(file.filename).name}"
         output_name = f"{uuid4().hex}.mp4"
@@ -222,11 +225,20 @@ def process_video():
         if width <= 0 or height <= 0:
             return jsonify({"error": "Invalid video dimensions."}), 400
 
-        target_frames = 125
-        frame_interval = max(1, round(total_frames / target_frames))
+        # Sample at ~10 FPS for reliable ByteTrack ID persistence across frames
+        target_tracking_fps = 10.0
+        frame_interval = max(1, round(fps / target_tracking_fps))
+        max_processed_frames = 350
+        if (total_frames / frame_interval) > max_processed_frames:
+            frame_interval = max(1, round(total_frames / max_processed_frames))
+
         output_fps = fps / frame_interval
-        wall_top = int(height * 0.38)
-        wall_bottom = int(height * 0.57)
+
+        # Convert normalized box coordinates to pixel coordinates
+        wall_left = int(width * wx1)
+        wall_top = int(height * wy1)
+        wall_right = int(width * wx2)
+        wall_bottom = int(height * wy2)
 
         writer = cv2.VideoWriter(
             str(output_path),
@@ -240,13 +252,17 @@ def process_video():
                 "error": "Could not create output video on this system."
             }), 500
 
-        previous_y = {}
+        # State tracking per track_id: "INSIDE" (inside silver entrance box) or "OUTSIDE"
+        track_initial_state = {}
         unique_bees = {}
         counted_ids = set()
         crossings = {
             "IN": {"Normal bees": 0, "Pollen bees": 0},
             "OUT": {"Normal bees": 0, "Pollen bees": 0}
         }
+
+        def is_inside_wall(cx, cy):
+            return (wall_left <= cx <= wall_right) and (wall_top <= cy <= wall_bottom)
 
         processed_frames = 0
         detection_totals = {}
@@ -269,6 +285,7 @@ def process_video():
                 persist=True,
                 tracker="bytetrack.yaml",
                 conf=confidence,
+                iou=0.5,
                 imgsz=640,
                 verbose=False
             )[0]
@@ -276,28 +293,20 @@ def process_video():
             annotated = result.plot()
             overlay = annotated.copy()
 
+            # Draw the exact user-resized Virtual Wall rectangle
             cv2.rectangle(
                 overlay,
-                (0, wall_top),
-                (width - 1, wall_bottom),
+                (wall_left, wall_top),
+                (wall_right, wall_bottom),
                 (0, 165, 255),
                 -1
             )
-
             annotated = cv2.addWeighted(overlay, 0.25, annotated, 0.75, 0)
 
-            cv2.line(
+            cv2.rectangle(
                 annotated,
-                (0, wall_top),
-                (width - 1, wall_top),
-                (0, 165, 255),
-                2
-            )
-
-            cv2.line(
-                annotated,
-                (0, wall_bottom),
-                (width - 1, wall_bottom),
+                (wall_left, wall_top),
+                (wall_right, wall_bottom),
                 (0, 165, 255),
                 2
             )
@@ -305,9 +314,9 @@ def process_video():
             cv2.putText(
                 annotated,
                 "VIRTUAL WALL",
-                (20, max(25, wall_top - 8)),
+                (wall_left, max(22, wall_top - 8)),
                 cv2.FONT_HERSHEY_SIMPLEX,
-                0.7,
+                0.65,
                 (0, 165, 255),
                 2
             )
@@ -328,27 +337,31 @@ def process_video():
 
                     for track_id, box, cls_id in zip(ids, xyxy, classes):
                         x1, y1, x2, y2 = box
+                        center_x = int((x1 + x2) / 2)
                         center_y = int((y1 + y2) / 2)
                         name = class_name(int(cls_id))
                         unique_bees[track_id] = name
 
-                        if track_id in previous_y:
-                            old_y = previous_y[track_id]
+                        current_state = "INSIDE" if is_inside_wall(center_x, center_y) else "OUTSIDE"
+
+                        if track_id not in track_initial_state:
+                            track_initial_state[track_id] = current_state
+                        elif track_id not in counted_ids:
+                            initial_state = track_initial_state[track_id]
                             direction = None
 
-                            if old_y < wall_top and center_y >= wall_top:
+                            # Bee started OUTSIDE and entered INSIDE the entrance plate -> IN
+                            if initial_state == "OUTSIDE" and current_state == "INSIDE":
                                 direction = "IN"
-                            elif old_y > wall_bottom and center_y <= wall_bottom:
+                            # Bee emerged from INSIDE the entrance plate and moved OUTSIDE -> OUT
+                            elif initial_state == "INSIDE" and current_state == "OUTSIDE":
                                 direction = "OUT"
 
-                            if direction and track_id not in counted_ids:
+                            if direction:
                                 if name not in crossings[direction]:
                                     crossings[direction][name] = 0
-
                                 crossings[direction][name] += 1
                                 counted_ids.add(track_id)
-
-                        previous_y[track_id] = center_y
 
             cv2.putText(
                 annotated,
@@ -433,7 +446,7 @@ def process_video():
             "processed_frames": processed_frames,
             "source_frames": total_frames,
             "sampling_interval": frame_interval,
-            "target_frames": target_frames,
+            "target_frames": max_processed_frames,
             "processing_seconds": round(elapsed_seconds, 2),
             "processing_fps": round(processing_fps, 2),
             "unique_tracks_seen": len(unique_bees),
@@ -443,11 +456,10 @@ def process_video():
                 for name in set(unique_bees.values())
             },
             "crossings": crossings,
-            "wall_position_percent": line_percent,
-            "wall_thickness_pixels": wall_bottom - wall_top,
+            "wall_box_normalized": {"x1": wx1, "y1": wy1, "x2": wx2, "y2": wy2},
             "note": (
-                "Counts are estimates. A track is counted at most once "
-                "for IN or OUT combined. Tracking IDs can switch or disappear."
+                "Counts reflect verified crossings into or out of the user-defined entrance wall box. "
+                "Bees that disappear without crossing are excluded."
             )
         })
 

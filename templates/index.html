@@ -154,16 +154,35 @@
                                     <input id="videoFile" name="video" type="file" accept="video/mp4,video/quicktime,video/x-msvideo,video/x-matroska,video/webm" required>
                                 </label>
                                 <p class="hint upload-hint">Maximum upload size: 200 MB. Keep this page open during processing.</p>
-
+                                <!-- Interactive Virtual Wall Calibration Preview -->
+                            <div id="wallEditorContainer" class="wall-editor-panel" hidden>
+                                <div class="settings-heading" style="margin-bottom: 10px;">
+                                    <h3>Position & Resize Virtual Wall</h3>
+                                    <span id="wallCoordsDisplay">X: 10%–80% · Y: 45%–68%</span>
+                                </div>
+                                <p class="hint" style="margin-bottom: 10px;">
+                                    Drag the box to move it over the hive entrance plate, or drag the corner handles to resize width and height.
+                                </p>
+                                <div id="wallStage" class="wall-stage">
+                                    <video id="wallPreviewVideo" muted playsinline preload="metadata"></video>
+                                    <div id="wallBox" class="wall-box">
+                                        <span class="wall-box-label">VIRTUAL WALL (ENTRANCE)</span>
+                                        <span class="wall-handle handle-nw" data-handle="nw"></span>
+                                        <span class="wall-handle handle-ne" data-handle="ne"></span>
+                                        <span class="wall-handle handle-sw" data-handle="sw"></span>
+                                        <span class="wall-handle handle-se" data-handle="se"></span>
+                                    </div>
+                                </div>
+                                <div style="display: flex; justify-content: flex-end; margin-top: 8px;">
+                                    <button id="resetWallBoxBtn" type="button" class="secondary-button" style="padding: 5px 10px; font-size: 10px;">Reset Box</button>
+                                </div>
+                            </div>
                                 <div class="settings-heading"><h3>Detection settings</h3><span>Optional tuning</span></div>
                                 <div class="setting-row">
                                     <div class="setting-copy"><label for="confidence">Detection confidence</label><p>Higher values can reduce weaker detections.</p></div>
                                     <div class="range-control"><input id="confidence" type="range" min="0.05" max="0.90" step="0.05" value="0.25"><output id="confidenceValue" for="confidence">0.25</output></div>
                                 </div>
-                                <div class="setting-row">
-                                    <div class="setting-copy"><label for="linePosition">Counting line position</label><p>Adjust the virtual line used for crossing estimates.</p></div>
-                                    <div class="range-control"><input id="linePosition" type="range" min="10" max="90" step="5" value="50"><output id="lineValue" for="linePosition">50%</output></div>
-                                </div>
+                                
                                 <button id="processButton" class="primary-button process-button" type="submit"><span>✦</span> Process video <span class="button-arrow">→</span></button>
                             </form>
 

@@ -50,9 +50,106 @@ confidence?.addEventListener("input", () => {
         Number(confidence.value).toFixed(2);
 });
 
-linePosition?.addEventListener("input", () => {
-    document.getElementById("lineValue").textContent = `${linePosition.value}%`;
-});
+// =====================================================================
+// INTERACTIVE VIRTUAL WALL BOX (DRAG & RESIZE OVER VIDEO PREVIEW)
+// =====================================================================
+let wallRect = { x1: 0.08, y1: 0.48, x2: 0.78, y2: 0.70 }; // Default normalized [0..1]
+
+function syncWallBoxDOM() {
+    const box = document.getElementById("wallBox");
+    const coordsLabel = document.getElementById("wallCoordsDisplay");
+    if (!box) return;
+
+    box.style.left = `${wallRect.x1 * 100}%`;
+    box.style.top = `${wallRect.y1 * 100}%`;
+    box.style.width = `${(wallRect.x2 - wallRect.x1) * 100}%`;
+    box.style.height = `${(wallRect.y2 - wallRect.y1) * 100}%`;
+
+    if (coordsLabel) {
+        coordsLabel.textContent =
+            `X: ${Math.round(wallRect.x1 * 100)}%–${Math.round(wallRect.x2 * 100)}% · ` +
+            `Y: ${Math.round(wallRect.y1 * 100)}%–${Math.round(wallRect.y2 * 100)}%`;
+    }
+}
+
+function initWallEditor() {
+    const stage = document.getElementById("wallStage");
+    const box = document.getElementById("wallBox");
+    const previewVideo = document.getElementById("wallPreviewVideo");
+    const editorContainer = document.getElementById("wallEditorContainer");
+    const resetBtn = document.getElementById("resetWallBoxBtn");
+
+    if (!stage || !box || !fileInput) return;
+
+    // Load video frame when user selects a file
+    fileInput.addEventListener("change", () => {
+        const file = fileInput.files?.[0];
+        if (!file) {
+            editorContainer.hidden = true;
+            return;
+        }
+        const objectUrl = URL.createObjectURL(file);
+        previewVideo.src = objectUrl;
+        previewVideo.onloadeddata = () => {
+            previewVideo.currentTime = Math.min(0.5, (previewVideo.duration || 1) * 0.1);
+            editorContainer.hidden = false;
+            syncWallBoxDOM();
+        };
+    });
+
+    resetBtn?.addEventListener("click", () => {
+        wallRect = { x1: 0.08, y1: 0.48, x2: 0.78, y2: 0.70 };
+        syncWallBoxDOM();
+    });
+
+    let dragMode = null; // "move" | "nw" | "ne" | "sw" | "se"
+    let startPointer = { x: 0, y: 0 };
+    let startRect = { ...wallRect };
+
+    box.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        const handle = e.target.dataset?.handle;
+        dragMode = handle || "move";
+        startPointer = { x: e.clientX, y: e.clientY };
+        startRect = { ...wallRect };
+        box.setPointerCapture(e.pointerId);
+    });
+
+    box.addEventListener("pointermove", (e) => {
+        if (!dragMode) return;
+        const bounds = stage.getBoundingClientRect();
+        if (!bounds.width || !bounds.height) return;
+
+        const dx = (e.clientX - startPointer.x) / bounds.width;
+        const dy = (e.clientY - startPointer.y) / bounds.height;
+        const minSize = 0.05; // Minimum 5% width/height
+
+        if (dragMode === "move") {
+            const w = startRect.x2 - startRect.x1;
+            const h = startRect.y2 - startRect.y1;
+            const nx1 = Math.max(0, Math.min(1 - w, startRect.x1 + dx));
+            const ny1 = Math.max(0, Math.min(1 - h, startRect.y1 + dy));
+            wallRect = { x1: nx1, y1: ny1, x2: nx1 + w, y2: ny1 + h };
+        } else {
+            let { x1, y1, x2, y2 } = startRect;
+            if (dragMode.includes("w")) x1 = Math.max(0, Math.min(x2 - minSize, startRect.x1 + dx));
+            if (dragMode.includes("e")) x2 = Math.min(1, Math.max(x1 + minSize, startRect.x2 + dx));
+            if (dragMode.includes("n")) y1 = Math.max(0, Math.min(y2 - minSize, startRect.y1 + dy));
+            if (dragMode.includes("s")) y2 = Math.min(1, Math.max(y1 + minSize, startRect.y2 + dy));
+            wallRect = { x1, y1, x2, y2 };
+        }
+        syncWallBoxDOM();
+    });
+
+    box.addEventListener("pointerup", (e) => {
+        if (dragMode) {
+            dragMode = null;
+            box.releasePointerCapture(e.pointerId);
+        }
+    });
+}
+
+initWallEditor();
 
 async function checkModel() {
     const status = document.getElementById("modelStatus");
@@ -1398,7 +1495,10 @@ form?.addEventListener("submit", async event => {
     const formData = new FormData();
     formData.append("video", file);
     formData.append("confidence", confidence.value);
-    formData.append("line_percent", linePosition.value);
+    formData.append("wall_x1", wallRect.x1.toFixed(4));
+    formData.append("wall_y1", wallRect.y1.toFixed(4));
+    formData.append("wall_x2", wallRect.x2.toFixed(4));
+    formData.append("wall_y2", wallRect.y2.toFixed(4));
 
     button.disabled = true;
     progressArea.hidden = false;
