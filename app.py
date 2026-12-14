@@ -32,7 +32,7 @@ RESULT_DIR.mkdir(parents=True, exist_ok=True)
 
 app.config["MAX_CONTENT_LENGTH"] = 200 * 1024 * 1024
 
-MODEL_PATH = BASE_DIR / "best.pt"
+MODEL_PATH = BASE_DIR / "best1.pt"
 model = None
 
 
@@ -107,9 +107,10 @@ def index():
 
 @app.route("/api/status")
 def status():
+    weights_available = MODEL_PATH.exists()
     return jsonify({
-        "model_loaded": model is not None,
-        "model": MODEL_PATH.name if model is not None else None
+        "model_loaded": weights_available,
+        "model": MODEL_PATH.name if weights_available else None
     })
 
 
@@ -117,7 +118,7 @@ def status():
 @require_auth
 def detect_image():
     if ensure_model_loaded() is None:
-        return jsonify({"error": "Model weights best.pt were not found."}), 503
+        return jsonify({"error": "Model weights best1.pt were not found."}), 503
 
     file = request.files.get("file")
     if file is None or not file.filename:
@@ -130,15 +131,19 @@ def detect_image():
         image = Image.open(file.stream).convert("RGB")
         image_bgr = cv2.cvtColor(np.array(image), cv2.COLOR_RGB2BGR)
 
-        confidence = float(request.form.get("confidence", 0.25))
+        confidence = float(request.form.get("confidence", 0.42))
         confidence = max(0.05, min(confidence, 0.95))
 
         result = model.predict(
             image_bgr,
             conf=confidence,
+            iou=0.45,
+            agnostic_nms=True,
             imgsz=640,
             verbose=False
         )[0]
+
+
 
         counts = {}
         detections = []
@@ -180,7 +185,7 @@ def detect_image():
 @require_auth
 def process_video():
     if ensure_model_loaded() is None:
-        return jsonify({"error": "Model weights best.pt were not found."}), 503
+        return jsonify({"error": "Model weights best1.pt were not found."}), 503
 
     file = request.files.get("video")
     if file is None or not file.filename:
@@ -196,7 +201,7 @@ def process_video():
     writer = None
 
     try:
-        confidence = float(request.form.get("confidence", 0.25))
+        confidence = float(request.form.get("confidence", 0.42))
         confidence = max(0.05, min(confidence, 0.95))
 
         # Read user-calibrated normalized rectangle [0.0 .. 1.0]
@@ -229,9 +234,10 @@ def process_video():
             return jsonify({"error": "Invalid video dimensions."}), 400
 
         # Sample at ~10 FPS for reliable ByteTrack ID persistence across frames
-        target_tracking_fps = 15.0
+        # Sample at ~20 FPS so fast-launching bees are captured before leaving the frame
+        target_tracking_fps = 20.0
         frame_interval = max(1, round(fps / target_tracking_fps))
-        max_processed_frames = 450
+        max_processed_frames = 600
         if (total_frames / frame_interval) > max_processed_frames:
             frame_interval = max(1, round(total_frames / max_processed_frames))
 
@@ -256,29 +262,62 @@ def process_video():
             }), 500
 
         # State tracking per track_id using body center (cx, cy)
-        track_history = {}  # track_id -> list of ("INSIDE" | "OUTSIDE")
+        track_history = {}          # track_id -> list of (cx, cy, state, processed_frame)
+        track_meta = {}             # track_id -> {"name": str, "last_frame": int}
         unique_bees = {}
-        counted_directions = set()  # Stores (track_id, "IN") or (track_id, "OUT")
+        counted_track_ids = set()   # Each track_id can be counted AT MOST ONCE (either IN or OUT)
+        recent_counted_spots = []   # List of (cx, cy, processed_frame) to block flicker ID-switch duplicates
         crossings = {
             "IN": {"Normal bees": 0, "Pollen bees": 0},
             "OUT": {"Normal bees": 0, "Pollen bees": 0}
         }
 
         def point_in_wall(cx, cy):
-            # 6px bottom buffer prevents bees sitting on the blue landing board lip from starting INSIDE
             effective_bottom = max(wall_top + 8, wall_bottom - 6)
             return (wall_left <= cx <= wall_right) and (wall_top <= cy <= effective_bottom)
 
+        def is_duplicate_flicker(cx, cy, frame_num):
+            # Ignore if another bee was already counted within 28px in the last 12 frames (ID switch on same bee)
+            for sx, sy, sframe in recent_counted_spots:
+                if (frame_num - sframe) <= 12:
+                    if ((cx - sx) ** 2 + (cy - sy) ** 2) ** 0.5 <= 28:
+                        return True
+            return False
+
+        def record_crossing(tid, direction, bee_name, cx, cy, frame_num):
+            if tid in counted_track_ids:
+                return
+            # Domain rule: Pollen bees only enter the hive, never exit with pollen
+            if direction == "OUT" and bee_name == "Pollen bees":
+                return
+            if is_duplicate_flicker(cx, cy, frame_num):
+                counted_track_ids.add(tid)
+                return
+
+            if bee_name not in crossings[direction]:
+                crossings[direction][bee_name] = 0
+            crossings[direction][bee_name] += 1
+            counted_track_ids.add(tid)
+            recent_counted_spots.append((cx, cy, frame_num))
+
         tracker_cfg = (
-            str(BASE_DIR / "bytetrack_bees.yaml")
-            if (BASE_DIR / "bytetrack_bees.yaml").exists()
-            else "bytetrack.yaml"
+            str(BASE_DIR / "botsort_bees.yaml")
+            if (BASE_DIR / "botsort_bees.yaml").exists()
+            else (
+                str(BASE_DIR / "bytetrack_bees.yaml")
+                if (BASE_DIR / "bytetrack_bees.yaml").exists()
+                else "bytetrack.yaml"
+            )
         )
 
         processed_frames = 0
         detection_totals = {}
         frame_index = 0
         start_time = time.perf_counter()
+
+        if getattr(model, "predictor", None) is not None and hasattr(model.predictor, "trackers"):
+            for tracker in model.predictor.trackers:
+                tracker.reset()
 
         while True:
             ok, frame = cap.read()
@@ -296,10 +335,13 @@ def process_video():
                 persist=True,
                 tracker=tracker_cfg,
                 conf=confidence,
-                iou=0.5,
+                iou=0.45,
+                agnostic_nms=True,
                 imgsz=640,
                 verbose=False
             )[0]
+
+            
 
             annotated = result.plot()
             overlay = annotated.copy()
@@ -332,6 +374,7 @@ def process_video():
             )
 
             boxes = result.boxes
+            active_ids_this_frame = set()
 
             if boxes is not None:
                 for cls_id in boxes.cls.cpu().numpy().astype(int):
@@ -344,6 +387,7 @@ def process_video():
                     classes = boxes.cls.cpu().numpy().astype(int)
 
                     for track_id, box, cls_id in zip(ids, xyxy, classes):
+                        active_ids_this_frame.add(track_id)
                         bx1, by1, bx2, by2 = box
                         cx = int((bx1 + bx2) / 2)
                         cy = int((by1 + by2) / 2)
@@ -352,28 +396,47 @@ def process_video():
 
                         state = "INSIDE" if point_in_wall(cx, cy) else "OUTSIDE"
                         history = track_history.setdefault(track_id, [])
-                        history.append(state)
+                        history.append((cx, cy, state, processed_frames))
+                        track_meta[track_id] = {"name": name, "last_frame": processed_frames}
 
-                        # Draw center dot so you can visually verify state in output video
                         dot_color = (0, 255, 255) if state == "INSIDE" else (255, 255, 255)
                         cv2.circle(annotated, (cx, cy), 4, dot_color, -1)
 
-                        if len(history) >= 2:
-                            prev_state = history[-2]
-                            direction = None
+                        # Compare against the track's INITIAL state (not jittery frame-by-frame flips)
+                        if len(history) >= 2 and track_id not in counted_track_ids:
+                            first_x, first_y, first_state, _ = history[0]
 
-                            # Entered the silver entrance plate from outside -> IN
-                            if prev_state == "OUTSIDE" and state == "INSIDE":
-                                direction = "IN"
-                            # Exited from inside the silver entrance plate to outside -> OUT
-                            elif prev_state == "INSIDE" and state == "OUTSIDE":
-                                direction = "OUT"
+                            # Started OUTSIDE on landing board and moved INSIDE entrance plate -> IN
+                            if first_state == "OUTSIDE" and state == "INSIDE":
+                                record_crossing(track_id, "IN", name, cx, cy, processed_frames)
 
-                            if direction and (track_id, direction) not in counted_directions:
-                                if name not in crossings[direction]:
-                                    crossings[direction][name] = 0
-                                crossings[direction][name] += 1
-                                counted_directions.add((track_id, direction))
+                            # Started INSIDE entrance plate and moved OUTSIDE onto landing board -> OUT
+                            elif first_state == "INSIDE" and state == "OUTSIDE":
+                                if (cy - first_y) >= 4 or abs(cx - first_x) >= 6:
+                                    record_crossing(track_id, "OUT", name, cx, cy, processed_frames)
+
+            # Catch fast takeoffs ONLY when a track was seen for >= 3 frames moving outward and vanished
+            for tid, meta in track_meta.items():
+                if tid in active_ids_this_frame or tid in counted_track_ids:
+                    continue
+                frames_missing = processed_frames - meta["last_frame"]
+                if frames_missing == 4:
+                    hist = track_history.get(tid, [])
+                    if len(hist) < 3:
+                        continue
+                    first_x, first_y, first_state, _ = hist[0]
+                    last_x, last_y, last_state, _ = hist[-1]
+                    bee_name = meta["name"]
+
+                    if first_state == "INSIDE" and last_state == "INSIDE":
+                        if bee_name == "Pollen bees":
+                            # Pollen bee crawled into a slot (moved upward: last_y < first_y)
+                            if (first_y - last_y) >= 4:
+                                record_crossing(tid, "IN", bee_name, last_x, last_y, processed_frames)
+                        else:
+                            # Normal bee moved outward toward landing board (last_y > first_y) before taking off
+                            if (last_y - first_y) >= 5:
+                                record_crossing(tid, "OUT", bee_name, last_x, last_y, processed_frames)
 
             total_in = sum(crossings["IN"].values())
             total_out = sum(crossings["OUT"].values())
@@ -448,7 +511,7 @@ def process_video():
         total_in = sum(crossings["IN"].values())
         total_out = sum(crossings["OUT"].values())
         total_crossings = total_in + total_out
-        crossing_track_ids = {tid for (tid, _) in counted_directions}
+        crossing_track_ids = counted_track_ids
         non_crossing_tracks = len(set(unique_bees.keys()) - crossing_track_ids)
 
         return jsonify({
